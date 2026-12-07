@@ -83,6 +83,18 @@ display_name = "Roleta de Bar"
 O `init` escreve o que o projeto diz **hoje**, então o primeiro `verify` sai verde — e o relatório
 de conflitos mostra onde as plataformas já discordam.
 
+## Escopo
+
+`sinete` é **só para apps mobile**. O que ele confere é a identidade que existe em projeto nativo:
+`Info.plist`/`.pbxproj` no iOS e `build.gradle`/`AndroidManifest`/`res/` no Android.
+
+Fora de escopo, por decisão de produto:
+
+- CLIs, serviços e bibliotecas (Rust, Go, Node): não têm app nativo; versão × tag × artefato é
+  assunto de release (`mobile-release`, `cargo-dist`), não de identidade de app.
+- Backends e sites: idem.
+- Publicação em loja, assinatura e provisioning: o `sinete` avisa quando um id muda, mas não assina.
+
 ## Stacks suportadas
 
 - **NitroUI** (este repositório é o teste): `app.json`, `ios/*.xcodeproj`, `android/app/build.gradle.kts`,

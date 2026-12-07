@@ -73,7 +73,14 @@ Para binário Rust (o caso do `sinete`), o padrão do `tailmux`:
 Política de custo (vale para todos os repos): checks rodam **localmente** antes do push; no Actions
 ficam só release/publish e o que depende de macOS/Windows. Nunca acompanhar CI em loop.
 
-## 5. Regras de negócio
+## 5. Escopo
+
+`sinete` cobre **app mobile**: iOS e Android, nas stacks NitroUI e Flutter. CLI, serviço e biblioteca
+ficam fora — neles não existe identidade nativa para conferir, e versão/tag pertence ao release
+(`mobile-release`, `cargo-dist`). O binário do próprio `sinete` é Rust, mas isso é empacotamento da
+ferramenta, não uma stack que ela suporte.
+
+## 6. Regras de negócio
 
 - Semver `MAJOR.MINOR.PATCH`; tag `v` + versão. Build number é inteiro crescente e separado.
 - Uma única fonte de versão por app (`sinete-app.toml`); `sinete version` escreve nas plataformas,
@@ -83,7 +90,7 @@ ficam só release/publish e o que depende de macOS/Windows. Nunca acompanhar CI 
 - Nada de segredo em repositório; `release.toml` é livre de credenciais.
 - Toda entrega diz o que foi validado, onde está a evidência e o que ficou fora.
 
-## 6. Ordem de execução
+## 7. Ordem de execução
 
 1. `sinete icons`, `sinete splash`, `sinete version`, `sinete i18n` e `sinete identity` — feitos; geram iOS (AppIcon, colorset, imageset,
    `UILaunchScreen`) e Android (mipmap, adaptive icon, `NitroUISplashTheme`) a partir de um mark.
