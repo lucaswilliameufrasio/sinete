@@ -128,6 +128,11 @@ struct Detected {
     ota: Option<PathBuf>,
     ota_version: Option<String>,
     ota_native: Option<String>,
+    pubspec: Option<PathBuf>,
+    pubspec_version: Option<String>,
+    pubspec_build: Option<String>,
+    pubspec_name: Option<String>,
+    android_manifest_label: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -259,10 +264,14 @@ fn init(path: &Path, force: bool) -> Result<ExitCode> {
         bail!("{}", t("init.exists").replace("{0}", &manifest_path.display().to_string()));
     }
 
-    let slug = path
-        .canonicalize()
-        .ok()
-        .and_then(|absolute| absolute.file_name().map(|name| name.to_string_lossy().to_string()))
+    let slug = detected
+        .pubspec_name
+        .clone()
+        .or_else(|| {
+            path.canonicalize()
+                .ok()
+                .and_then(|absolute| absolute.file_name().map(|name| name.to_string_lossy().to_string()))
+        })
         .unwrap_or_else(|| "app".into())
         .to_lowercase()
         .replace(['_', ' '], "-");
@@ -276,13 +285,15 @@ fn init(path: &Path, force: bool) -> Result<ExitCode> {
                 .unwrap_or_else(|| slug.clone()),
             slug,
             version: detected
-                .ios_version
+                .pubspec_version
                 .clone()
+                .or_else(|| detected.ios_version.clone())
                 .or_else(|| detected.android_version.clone())
                 .context(t("init.no_version"))?,
             build: detected
-                .ios_build
+                .pubspec_build
                 .clone()
+                .or_else(|| detected.ios_build.clone())
                 .or_else(|| detected.android_build.clone())
                 .and_then(|value| value.trim().parse().ok())
                 .unwrap_or(1),
@@ -628,6 +639,17 @@ fn version(path: &Path, next: &str, build: Option<u64>, dry_run: bool) -> Result
             dry_run,
         )?;
     }
+    if detected.pubspec.is_some() {
+        let pubspec = detected.pubspec.clone().unwrap();
+        touched += replace_in(
+            &pubspec,
+            &[(
+                r"(?m)^version:\s*\S+".into(),
+                format!("version: {next}+{new_build}"),
+            )],
+            dry_run,
+        )?;
+    }
     if let Some(ota) = &detected.ota {
         touched += replace_in(
             ota,
@@ -691,7 +713,7 @@ fn verify(path: &Path, json: bool) -> Result<ExitCode> {
     let manifest = load_manifest(path).context(t("verify.missing").replace("{0}", "sinete-app.toml"))?;
     let detected = detect(path)?;
 
-    let checks = vec![
+    let mut checks = vec![
         check(
             "ios  bundle id",
             &manifest.ios.bundle_id,
@@ -704,49 +726,71 @@ fn verify(path: &Path, json: bool) -> Result<ExitCode> {
             &detected.ios_display_name,
             &detected.ios_info,
         ),
-        check(
+    ];
+
+    // Flutter derives the native versions from pubspec, so the gradle values are
+    // placeholders; only the pubspec pair is worth comparing.
+    if detected.pubspec.is_some() {
+        checks.push(check(
+            "flutter versão",
+            &manifest.app.version,
+            &detected.pubspec_version,
+            &detected.pubspec,
+        ));
+        checks.push(check(
+            "flutter build",
+            &manifest.app.build.to_string(),
+            &detected.pubspec_build,
+            &detected.pubspec,
+        ));
+    } else {
+        checks.push(check(
             t("s.ios_version"),
             &manifest.app.version,
             &detected.ios_version,
             &detected.ios_project,
-        ),
-        check(
+        ));
+        checks.push(check(
             "ios  build",
             &manifest.app.build.to_string(),
             &detected.ios_build,
             &detected.ios_project,
-        ),
-        check(
-            "and  app id",
-            &manifest.android.application_id,
-            &detected.android_app_id,
-            &detected.gradle,
-        ),
-        check(
-            "and  namespace",
-            &manifest.android.namespace,
-            &detected.android_namespace,
-            &detected.gradle,
-        ),
-        check(
-            t("s.and_name"),
-            &manifest.android.display_name,
-            &detected.android_label,
-            &detected.strings,
-        ),
-        check(
+        ));
+    }
+
+    checks.push(check(
+        "and  app id",
+        &manifest.android.application_id,
+        &detected.android_app_id,
+        &detected.gradle,
+    ));
+    checks.push(check(
+        "and  namespace",
+        &manifest.android.namespace,
+        &detected.android_namespace,
+        &detected.gradle,
+    ));
+    checks.push(check(
+        t("s.and_name"),
+        &manifest.android.display_name,
+        &detected.android_label,
+        &detected.strings,
+    ));
+
+    if detected.pubspec.is_none() {
+        checks.push(check(
             t("s.and_version"),
             &manifest.app.version,
             &detected.android_version,
             &detected.gradle,
-        ),
-        check(
+        ));
+        checks.push(check(
             "and  build",
             &manifest.app.build.to_string(),
             &detected.android_build,
             &detected.gradle,
-        ),
-    ];
+        ));
+    }
 
     let mut checks = checks;
     if detected.ota.is_some() {
@@ -901,6 +945,34 @@ fn detect(path: &Path) -> Result<Detected> {
         let text = fs::read_to_string(&strings)?;
         detected.android_label = capture(&text, r#"<string name="app_name">([^<]+)</string>"#);
         detected.strings = Some(strings);
+    }
+
+    let pubspec = path.join("pubspec.yaml");
+    if pubspec.exists() {
+        let text = fs::read_to_string(&pubspec)?;
+        detected.pubspec_name = capture(&text, r"(?m)^name:\s*(\S+)");
+        if let (Some(version), Some(build)) = (
+            capture(&text, r"(?m)^version:\s*(\d+\.\d+\.\d+)"),
+            capture(&text, r"(?m)^version:\s*\d+\.\d+\.\d+\+(\d+)"),
+        ) {
+            detected.pubspec_version = Some(version);
+            detected.pubspec_build = Some(build);
+            detected.pubspec = Some(pubspec);
+        }
+    }
+
+    // Flutter puts the label inline in the manifest instead of values/strings.
+    if detected.android_label.is_none() {
+        let manifest_path = path.join("android/app/src/main/AndroidManifest.xml");
+        if manifest_path.exists() {
+            let xml = fs::read_to_string(&manifest_path)?;
+            if let Some(label) = capture(&xml, r#"android:label="([^"]+)""#) {
+                if !label.starts_with("@string/") {
+                    detected.android_label = Some(label);
+                    detected.strings = Some(manifest_path.clone());
+                }
+            }
+        }
     }
 
     let ota = path.join("src/ota.ts");
