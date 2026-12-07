@@ -83,6 +83,16 @@ display_name = "Roleta de Bar"
 O `init` escreve o que o projeto diz **hoje**, então o primeiro `verify` sai verde — e o relatório
 de conflitos mostra onde as plataformas já discordam.
 
+## Stacks suportadas
+
+- **NitroUI** (este repositório é o teste): `app.json`, `ios/*.xcodeproj`, `android/app/build.gradle.kts`,
+  `src/ota.ts`.
+- **Flutter**: `pubspec.yaml` como fonte da versão (`x.y.z+build`), `ios/Runner`, `android/app/build.gradle*`
+  (com `versionName`/`versionCode` derivados do pubspec), label no `AndroidManifest.xml`.
+
+`verify` compara 13 superfícies no NitroUI (com OTA) e 9 no Flutter, sem julgar os placeholders do
+Gradle que o Flutter gera (`flutter.versionName`).
+
 ## Estado
 
 `init`/`verify` são read-only; `icons` e `splash` escrevem **só** assets gerados e as chaves de
