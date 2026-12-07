@@ -40,7 +40,11 @@ struct I18nSection {
 
 impl Default for I18nSection {
     fn default() -> Self {
-        Self { default: default_locale(), locales: vec![], names: HashMap::new() }
+        Self {
+            default: default_locale(),
+            locales: vec![],
+            names: HashMap::new(),
+        }
     }
 }
 
@@ -60,7 +64,10 @@ struct AssetsSection {
 
 impl Default for AssetsSection {
     fn default() -> Self {
-        Self { mark: None, background: default_background() }
+        Self {
+            mark: None,
+            background: default_background(),
+        }
     }
 }
 
@@ -72,9 +79,21 @@ impl Manifest {
     /// Used by generators when the manifest is not there yet.
     fn fallback() -> Self {
         Self {
-            app: AppSection { name: String::new(), slug: String::new(), version: "0.0.0".into(), build: 0 },
-            ios: IosSection { bundle_id: String::new(), display_name: String::new() },
-            android: AndroidSection { application_id: String::new(), namespace: String::new(), display_name: String::new() },
+            app: AppSection {
+                name: String::new(),
+                slug: String::new(),
+                version: "0.0.0".into(),
+                build: 0,
+            },
+            ios: IosSection {
+                bundle_id: String::new(),
+                display_name: String::new(),
+            },
+            android: AndroidSection {
+                application_id: String::new(),
+                namespace: String::new(),
+                display_name: String::new(),
+            },
             assets: AssetsSection::default(),
             i18n: I18nSection::default(),
         }
@@ -132,7 +151,39 @@ struct Detected {
     pubspec_version: Option<String>,
     pubspec_build: Option<String>,
     pubspec_name: Option<String>,
-    android_manifest_label: Option<String>,
+    release: Option<PathBuf>,
+    release_name: Option<String>,
+    release_ios_id: Option<String>,
+    release_android_id: Option<String>,
+}
+
+/// The parts of `mobile-release`'s release.toml that carry identity.
+#[derive(Debug, Default, Deserialize)]
+struct ReleaseToml {
+    #[serde(default)]
+    app: ReleaseApp,
+    #[serde(default)]
+    android: ReleaseAndroid,
+    #[serde(default)]
+    ios: ReleaseIos,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ReleaseApp {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ReleaseAndroid {
+    #[serde(default)]
+    package_name: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ReleaseIos {
+    #[serde(default)]
+    bundle_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -239,20 +290,30 @@ fn run() -> Result<ExitCode> {
     i18n::init(cli.lang.as_deref());
     match cli.command {
         Command::Init { path, force } => init(&path, force),
-        Command::Icons { path, mark, background } => {
+        Command::Icons {
+            path,
+            mark,
+            background,
+        } => {
             icons(&path, mark, background)?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Splash { path, mark, background } => {
+        Command::Splash {
+            path,
+            mark,
+            background,
+        } => {
             splash(&path, mark, background)?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Version { version: next, build, path, dry_run } => version(&path, &next, build, dry_run),
+        Command::Version {
+            version: next,
+            build,
+            path,
+            dry_run,
+        } => version(&path, &next, build, dry_run),
         Command::Identity { path, apply } => identity(&path, apply),
-        Command::I18n { path } => {
-            i18n(&path)?;
-            Ok(ExitCode::SUCCESS)
-        }
+        Command::I18n { path } => i18n(&path),
         Command::Verify { path, json } => verify(&path, json),
     }
 }
@@ -261,16 +322,21 @@ fn init(path: &Path, force: bool) -> Result<ExitCode> {
     let detected = detect(path)?;
     let manifest_path = path.join("sinete-app.toml");
     if manifest_path.exists() && !force {
-        bail!("{}", t("init.exists").replace("{0}", &manifest_path.display().to_string()));
+        bail!(
+            "{}",
+            t("init.exists").replace("{0}", &manifest_path.display().to_string())
+        );
     }
 
     let slug = detected
         .pubspec_name
         .clone()
         .or_else(|| {
-            path.canonicalize()
-                .ok()
-                .and_then(|absolute| absolute.file_name().map(|name| name.to_string_lossy().to_string()))
+            path.canonicalize().ok().and_then(|absolute| {
+                absolute
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+            })
         })
         .unwrap_or_else(|| "app".into())
         .to_lowercase()
@@ -299,7 +365,10 @@ fn init(path: &Path, force: bool) -> Result<ExitCode> {
                 .unwrap_or(1),
         },
         ios: IosSection {
-            bundle_id: detected.ios_bundle_id.clone().context(t("init.no_bundle"))?,
+            bundle_id: detected
+                .ios_bundle_id
+                .clone()
+                .context(t("init.no_bundle"))?,
             display_name: detected.ios_display_name.clone().unwrap_or_default(),
         },
         android: AndroidSection {
@@ -319,18 +388,33 @@ fn init(path: &Path, force: bool) -> Result<ExitCode> {
     };
 
     let text = toml::to_string_pretty(&manifest)?;
-    fs::write(&manifest_path, format!("# Identidade do app. Edite aqui; `sinete verify` confere as superfícies.\n{text}"))
-        .with_context(|| t("gen.write_failed").replace("{0}", &manifest_path.display().to_string()))?;
+    fs::write(
+        &manifest_path,
+        format!("# Identidade do app. Edite aqui; `sinete verify` confere as superfícies.\n{text}"),
+    )
+    .with_context(|| t("gen.write_failed").replace("{0}", &manifest_path.display().to_string()))?;
 
-    println!("{}", t("init.written").replace("{0}", &manifest_path.display().to_string()));
+    println!(
+        "{}",
+        t("init.written").replace("{0}", &manifest_path.display().to_string())
+    );
     println!();
     report_conflicts(&detected);
     Ok(ExitCode::SUCCESS)
 }
 
 enum PlanItem {
-    Write { path: PathBuf, content: String, label: String },
-    Move { from: PathBuf, to: PathBuf, old_ns: String, new_ns: String },
+    Write {
+        path: PathBuf,
+        content: String,
+        label: String,
+    },
+    Move {
+        from: PathBuf,
+        to: PathBuf,
+        old_ns: String,
+        new_ns: String,
+    },
 }
 
 fn identity(path: &Path, apply: bool) -> Result<ExitCode> {
@@ -347,7 +431,10 @@ fn identity(path: &Path, apply: bool) -> Result<ExitCode> {
             // derived id, not drift. Anything else is.
             let derived = |id: &String| id == base || id.starts_with(&format!("{base}."));
             if !ids.iter().all(derived) {
-                bail!("{}", t("identity.drift_ios").replace("{0}", &ids.join(", ")));
+                bail!(
+                    "{}",
+                    t("identity.drift_ios").replace("{0}", &ids.join(", "))
+                );
             }
             ios_base = Some(base.clone());
         }
@@ -355,24 +442,27 @@ fn identity(path: &Path, apply: bool) -> Result<ExitCode> {
 
     let mut plan: Vec<PlanItem> = Vec::new();
 
-    if let (Some(pbx), Some(base)) = (&detected.ios_project, ios_base.as_ref()) {
-        if base != &manifest.ios.bundle_id {
-            let text = fs::read_to_string(pbx)?;
-            let regex = Regex::new(r"PRODUCT_BUNDLE_IDENTIFIER = ([^;]+);")?;
-            // Keep derived suffixes (`<id>.RunnerTests`) pointing at the new base.
-            let content = regex
-                .replace_all(&text, |captures: &regex::Captures| {
-                    let current = &captures[1];
-                    let suffix = current.strip_prefix(base).unwrap_or("");
-                    format!("PRODUCT_BUNDLE_IDENTIFIER = {}{suffix};", manifest.ios.bundle_id)
-                })
-                .to_string();
-            plan.push(PlanItem::Write {
-                path: pbx.clone(),
-                content,
-                label: format!("ios bundle id {base} → {}", manifest.ios.bundle_id),
-            });
-        }
+    if let (Some(pbx), Some(base)) = (&detected.ios_project, ios_base.as_ref())
+        && base != &manifest.ios.bundle_id
+    {
+        let text = fs::read_to_string(pbx)?;
+        let regex = Regex::new(r"PRODUCT_BUNDLE_IDENTIFIER = ([^;]+);")?;
+        // Keep derived suffixes (`<id>.RunnerTests`) pointing at the new base.
+        let content = regex
+            .replace_all(&text, |captures: &regex::Captures| {
+                let current = &captures[1];
+                let suffix = current.strip_prefix(base).unwrap_or("");
+                format!(
+                    "PRODUCT_BUNDLE_IDENTIFIER = {}{suffix};",
+                    manifest.ios.bundle_id
+                )
+            })
+            .to_string();
+        plan.push(PlanItem::Write {
+            path: pbx.clone(),
+            content,
+            label: format!("ios bundle id {base} → {}", manifest.ios.bundle_id),
+        });
     }
 
     if let Some(gradle) = &detected.gradle {
@@ -384,10 +474,18 @@ fn identity(path: &Path, apply: bool) -> Result<ExitCode> {
         if old_id != new_id || old_ns != new_ns {
             let mut text = fs::read_to_string(gradle)?;
             for (pattern, value) in [
-                (r#"applicationId\s*=\s*"[^"]*""#, format!(r#"applicationId = "{new_id}""#)),
-                (r#"namespace\s*=\s*"[^"]*""#, format!(r#"namespace = "{new_ns}""#)),
+                (
+                    r#"applicationId\s*=\s*"[^"]*""#,
+                    format!(r#"applicationId = "{new_id}""#),
+                ),
+                (
+                    r#"namespace\s*=\s*"[^"]*""#,
+                    format!(r#"namespace = "{new_ns}""#),
+                ),
             ] {
-                text = Regex::new(pattern)?.replace_all(&text, value.as_str()).to_string();
+                text = Regex::new(pattern)?
+                    .replace_all(&text, value.as_str())
+                    .to_string();
             }
             plan.push(PlanItem::Write {
                 path: gradle.clone(),
@@ -404,9 +502,17 @@ fn identity(path: &Path, apply: bool) -> Result<ExitCode> {
                 bail!("{}", t("identity.drift_package").replace("{0}", &old_ns));
             }
             if to.exists() {
-                bail!("{} já existe; resolva o conflito de pacote à mão", to.display());
+                bail!(
+                    "{} já existe; resolva o conflito de pacote à mão",
+                    to.display()
+                );
             }
-            plan.push(PlanItem::Move { from, to, old_ns: old_ns.clone(), new_ns: new_ns.clone() });
+            plan.push(PlanItem::Move {
+                from,
+                to,
+                old_ns: old_ns.clone(),
+                new_ns: new_ns.clone(),
+            });
 
             let manifest_path = path.join("android/app/src/main/AndroidManifest.xml");
             if manifest_path.exists() {
@@ -422,6 +528,28 @@ fn identity(path: &Path, apply: bool) -> Result<ExitCode> {
         }
     }
 
+    if let Some(release) = &detected.release {
+        let text = fs::read_to_string(release)?;
+        let mut next = text.clone();
+        if detected.release_ios_id.as_deref() != Some(manifest.ios.bundle_id.as_str()) {
+            next = Regex::new(r#"bundle_id = "[^"]*""#)?
+                .replace_all(&next, format!(r#"bundle_id = "{}""#, manifest.ios.bundle_id))
+                .to_string();
+        }
+        if detected.release_android_id.as_deref() != Some(manifest.android.application_id.as_str()) {
+            next = Regex::new(r#"package_name = "[^"]*""#)?
+                .replace_all(&next, format!(r#"package_name = "{}""#, manifest.android.application_id))
+                .to_string();
+        }
+        if next != text {
+            plan.push(PlanItem::Write {
+                path: release.clone(),
+                content: next,
+                label: "release.toml ids".into(),
+            });
+        }
+    }
+
     if plan.is_empty() {
         println!("{}", t("identity.nothing"));
         return Ok(ExitCode::SUCCESS);
@@ -430,8 +558,12 @@ fn identity(path: &Path, apply: bool) -> Result<ExitCode> {
     if !apply {
         for item in &plan {
             match item {
-                PlanItem::Write { path, label, .. } => println!("{} {}  {label}", t("dry"), path.display()),
-                PlanItem::Move { from, to, .. } => println!("{} {} → {}", t("dry"), from.display(), to.display()),
+                PlanItem::Write { path, label, .. } => {
+                    println!("{} {}  {label}", t("dry"), path.display())
+                }
+                PlanItem::Move { from, to, .. } => {
+                    println!("{} {} → {}", t("dry"), from.display(), to.display())
+                }
             }
         }
         return Ok(ExitCode::SUCCESS);
@@ -443,12 +575,21 @@ fn identity(path: &Path, apply: bool) -> Result<ExitCode> {
     let outcome = (|| -> Result<()> {
         for item in &plan {
             match item {
-                PlanItem::Write { path, content, label } => {
+                PlanItem::Write {
+                    path,
+                    content,
+                    label,
+                } => {
                     snapshots.push((path.clone(), fs::read(path).ok()));
                     fs::write(path, content)?;
                     println!("{} {}  {label}", t("write"), path.display());
                 }
-                PlanItem::Move { from, to, old_ns, new_ns } => {
+                PlanItem::Move {
+                    from,
+                    to,
+                    old_ns,
+                    new_ns,
+                } => {
                     if let Some(parent) = to.parent() {
                         fs::create_dir_all(parent)?;
                     }
@@ -584,19 +725,23 @@ fn i18n(path: &Path) -> Result<ExitCode> {
     // locale's name; locale catalogs override it at runtime.
     let default_name = name_for(&manifest.i18n.default);
     let info = ios_dir(path)?.join("Info.plist");
-    if info.exists() {
-        if let Ok(mut root) = plist::Value::from_file(&info) {
-            if let Some(dictionary) = root.as_dictionary_mut() {
-                dictionary.insert("CFBundleDisplayName".into(), plist::Value::String(default_name.clone()));
-                root.to_file_xml(&info)?;
-                println!("ios  CFBundleDisplayName em {}", info.display());
-            }
-        }
+    if info.exists()
+        && let Ok(mut root) = plist::Value::from_file(&info)
+        && let Some(dictionary) = root.as_dictionary_mut()
+    {
+        dictionary.insert(
+            "CFBundleDisplayName".into(),
+            plist::Value::String(default_name.clone()),
+        );
+        root.to_file_xml(&info)?;
+        println!("ios  CFBundleDisplayName em {}", info.display());
     }
     let manifest_path = path.join("sinete-app.toml");
     let raw = fs::read_to_string(&manifest_path)?;
     let display = Regex::new(r#"display_name = "[^"]*""#)?;
-    let updated = display.replace_all(&raw, format!("display_name = \"{default_name}\"")).to_string();
+    let updated = display
+        .replace_all(&raw, format!("display_name = \"{default_name}\""))
+        .to_string();
     if updated != raw {
         fs::write(&manifest_path, updated)?;
         println!("write {}", manifest_path.display());
@@ -617,7 +762,9 @@ fn android_qualifier(locale: &str, default: &str) -> String {
     let mut parts = locale.splitn(2, '-');
     let language = parts.next().unwrap_or(locale).to_lowercase();
     match parts.next() {
-        Some(region) if !region.is_empty() => format!("values-{language}-r{}", region.to_uppercase()),
+        Some(region) if !region.is_empty() => {
+            format!("values-{language}-r{}", region.to_uppercase())
+        }
         _ => format!("values-{language}"),
     }
 }
@@ -632,7 +779,9 @@ fn ensure_string(path: &Path, key: &str, value: &str) -> Result<()> {
     let entry = format!("    <string name=\"{key}\">{value}</string>");
     let existing = Regex::new(&format!(r#"\s*<string name="{key}">[^<]*</string>"#))?;
     text = if existing.is_match(&text) {
-        existing.replace(&text, format!("\n{entry}").as_str()).to_string()
+        existing
+            .replace(&text, format!("\n{entry}").as_str())
+            .to_string()
     } else {
         text.replacen("</resources>", &format!("{entry}\n</resources>"), 1)
     };
@@ -640,18 +789,26 @@ fn ensure_string(path: &Path, key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
-fn locale_keys(path: &Path, manifest: &Manifest) -> Result<(Vec<(String, usize)>, Vec<(String, usize)>)> {
+type LocaleKeyCounts = Vec<(String, usize)>;
+
+fn locale_keys(path: &Path, manifest: &Manifest) -> Result<(LocaleKeyCounts, LocaleKeyCounts)> {
     let app_dir = ios_dir(path)?;
     let res = android_res(path)?;
     let mut ios = Vec::new();
     let mut android = Vec::new();
     for locale in &manifest.i18n.locales {
         let localizable = app_dir.join(format!("{locale}.lproj/Localizable.strings"));
-        ios.push((locale.clone(), count_keys(&localizable, r#""([^"]+)"\s*="#)?));
+        ios.push((
+            locale.clone(),
+            count_keys(&localizable, r#""([^"]+)"\s*="#)?,
+        ));
         let strings = res
             .join(android_qualifier(locale, &manifest.i18n.default))
             .join("strings.xml");
-        android.push((locale.clone(), count_keys(&strings, r#"<string name="([^"]+)""#)?));
+        android.push((
+            locale.clone(),
+            count_keys(&strings, r#"<string name="([^"]+)""#)?,
+        ));
     }
     Ok((ios, android))
 }
@@ -696,7 +853,12 @@ fn version(path: &Path, next: &str, build: Option<u64>, dry_run: bool) -> Result
     let old_build = manifest.app.build;
     let new_build = build.unwrap_or(old_build + 1);
     if new_build <= old_build {
-        eprintln!("{}", t("version.build_warn").replace("{0}", &new_build.to_string()).replace("{1}", &old_build.to_string()));
+        eprintln!(
+            "{}",
+            t("version.build_warn")
+                .replace("{0}", &new_build.to_string())
+                .replace("{1}", &old_build.to_string())
+        );
     }
 
     let detected = detect(path)?;
@@ -706,7 +868,10 @@ fn version(path: &Path, next: &str, build: Option<u64>, dry_run: bool) -> Result
         touched += replace_in(
             pbx,
             &[
-                (r"MARKETING_VERSION = [^;]+;".into(), format!("MARKETING_VERSION = {next};")),
+                (
+                    r"MARKETING_VERSION = [^;]+;".into(),
+                    format!("MARKETING_VERSION = {next};"),
+                ),
                 (
                     r"CURRENT_PROJECT_VERSION = [^;]+;".into(),
                     format!("CURRENT_PROJECT_VERSION = {new_build};"),
@@ -719,8 +884,14 @@ fn version(path: &Path, next: &str, build: Option<u64>, dry_run: bool) -> Result
         touched += replace_in(
             gradle,
             &[
-                (r#"versionName = "[^"]*""#.into(), format!(r#"versionName = "{next}""#)),
-                (r"versionCode = \d+".into(), format!("versionCode = {new_build}")),
+                (
+                    r#"versionName = "[^"]*""#.into(),
+                    format!(r#"versionName = "{next}""#),
+                ),
+                (
+                    r"versionCode = \d+".into(),
+                    format!("versionCode = {new_build}"),
+                ),
             ],
             dry_run,
         )?;
@@ -750,8 +921,16 @@ fn version(path: &Path, next: &str, build: Option<u64>, dry_run: bool) -> Result
     let manifest_path = path.join("sinete-app.toml");
     let raw = fs::read_to_string(&manifest_path)?;
     let updated = raw
-        .replacen(&format!("version = \"{old_version}\""), &format!("version = \"{next}\""), 1)
-        .replacen(&format!("build = {old_build}"), &format!("build = {new_build}"), 1);
+        .replacen(
+            &format!("version = \"{old_version}\""),
+            &format!("version = \"{next}\""),
+            1,
+        )
+        .replacen(
+            &format!("build = {old_build}"),
+            &format!("build = {new_build}"),
+            1,
+        );
     if updated != raw {
         if !dry_run {
             fs::write(&manifest_path, &updated)?;
@@ -759,7 +938,14 @@ fn version(path: &Path, next: &str, build: Option<u64>, dry_run: bool) -> Result
         println!(
             "{}",
             t("version.summary")
-                .replace("{0}", &format!("{} {}", if dry_run { t("dry") } else { t("write") }, manifest_path.display()))
+                .replace(
+                    "{0}",
+                    &format!(
+                        "{} {}",
+                        if dry_run { t("dry") } else { t("write") },
+                        manifest_path.display()
+                    )
+                )
                 .replace("{1}", &old_version)
                 .replace("{2}", next)
                 .replace("{3}", &old_build.to_string())
@@ -772,7 +958,12 @@ fn version(path: &Path, next: &str, build: Option<u64>, dry_run: bool) -> Result
     manifest.app.build = new_build;
 
     if touched == 0 {
-        println!("{}", t("version.nothing").replace("{0}", next).replace("{1}", &new_build.to_string()));
+        println!(
+            "{}",
+            t("version.nothing")
+                .replace("{0}", next)
+                .replace("{1}", &new_build.to_string())
+        );
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -791,12 +982,17 @@ fn replace_in(file: &Path, pairs: &[(String, String)], dry_run: bool) -> Result<
     if !dry_run {
         fs::write(file, &text)?;
     }
-    println!("{} {}", if dry_run { t("dry") } else { t("write") }, file.display());
+    println!(
+        "{} {}",
+        if dry_run { t("dry") } else { t("write") },
+        file.display()
+    );
     Ok(1)
 }
 
 fn verify(path: &Path, json: bool) -> Result<ExitCode> {
-    let manifest = load_manifest(path).context(t("verify.missing").replace("{0}", "sinete-app.toml"))?;
+    let manifest =
+        load_manifest(path).context(t("verify.missing").replace("{0}", "sinete-app.toml"))?;
     let detected = detect(path)?;
 
     let mut checks = vec![
@@ -878,7 +1074,6 @@ fn verify(path: &Path, json: bool) -> Result<ExitCode> {
         ));
     }
 
-    let mut checks = checks;
     if detected.ota.is_some() {
         checks.push(check(
             t("s.ota_version"),
@@ -894,13 +1089,36 @@ fn verify(path: &Path, json: bool) -> Result<ExitCode> {
         ));
     }
 
-    if !manifest.i18n.locales.is_empty() {
-        if let Ok((ios, android)) = locale_keys(path, &manifest) {
-            let ios_source = ios_dir(path).ok().map(|dir| dir.join("Localizable.strings"));
-            let android_source = android_res(path).ok().map(|res| res.join("strings.xml"));
-            checks.push(parity_check(t("s.i18n_ios"), &ios, &ios_source));
-            checks.push(parity_check(t("s.i18n_and"), &android, &android_source));
-        }
+    if !manifest.i18n.locales.is_empty()
+        && let Ok((ios, android)) = locale_keys(path, &manifest)
+    {
+        let ios_source = ios_dir(path)
+            .ok()
+            .map(|dir| dir.join("Localizable.strings"));
+        let android_source = android_res(path).ok().map(|res| res.join("strings.xml"));
+        checks.push(parity_check(t("s.i18n_ios"), &ios, &ios_source));
+        checks.push(parity_check(t("s.i18n_and"), &android, &android_source));
+    }
+
+    if detected.release.is_some() {
+        checks.push(check(
+            t("s.rel_name"),
+            &manifest.app.name,
+            &detected.release_name,
+            &detected.release,
+        ));
+        checks.push(check(
+            "rel  ios id",
+            &manifest.ios.bundle_id,
+            &detected.release_ios_id,
+            &detected.release,
+        ));
+        checks.push(check(
+            "rel  and id",
+            &manifest.android.application_id,
+            &detected.release_android_id,
+            &detected.release,
+        ));
     }
 
     let failures = checks.iter().filter(|check| !check.ok).count();
@@ -908,7 +1126,12 @@ fn verify(path: &Path, json: bool) -> Result<ExitCode> {
     if json {
         println!("{}", serde_json::to_string_pretty(&checks)?);
     } else {
-        let surface_width = checks.iter().map(|check| check.surface.len()).max().unwrap_or(0) + 2;
+        let surface_width = checks
+            .iter()
+            .map(|check| check.surface.len())
+            .max()
+            .unwrap_or(0)
+            + 2;
         let manifest_width = checks
             .iter()
             .map(|check| check.manifest.len())
@@ -925,7 +1148,11 @@ fn verify(path: &Path, json: bool) -> Result<ExitCode> {
             + 2;
         println!(
             "{:<surface_width$} {:<manifest_width$} {:<project_width$} {:<6} {}",
-            t("th.surface"), t("th.manifest"), t("th.project"), t("th.state"), t("th.source")
+            t("th.surface"),
+            t("th.manifest"),
+            t("th.project"),
+            t("th.state"),
+            t("th.source")
         );
         for check in &checks {
             println!(
@@ -939,7 +1166,12 @@ fn verify(path: &Path, json: bool) -> Result<ExitCode> {
         }
         println!();
         if failures == 0 {
-            println!("{}", t("verify.green").replace("{0}", &checks.len().to_string()).replace("{1}", &checks.len().to_string()));
+            println!(
+                "{}",
+                t("verify.green")
+                    .replace("{0}", &checks.len().to_string())
+                    .replace("{1}", &checks.len().to_string())
+            );
         } else {
             println!(
                 "{}",
@@ -956,7 +1188,12 @@ fn verify(path: &Path, json: bool) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn check(surface: &str, expected: &str, actual: &Option<String>, source: &Option<PathBuf>) -> Check {
+fn check(
+    surface: &str,
+    expected: &str,
+    actual: &Option<String>,
+    source: &Option<PathBuf>,
+) -> Check {
     let actual_text = actual.clone().unwrap_or_else(|| "(ausente)".into());
     Check {
         surface: surface.into(),
@@ -981,7 +1218,10 @@ fn report_conflicts(detected: &Detected) {
         .map(|(platform, value)| format!("{platform} {}", value.clone().unwrap()))
         .collect();
     if values.len() > 1 {
-        println!("{}", t("init.conflict_version").replace("{0}", &values.join(", ")));
+        println!(
+            "{}",
+            t("init.conflict_version").replace("{0}", &values.join(", "))
+        );
     }
     if detected
         .ios_display_name
@@ -991,7 +1231,10 @@ fn report_conflicts(detected: &Detected) {
     {
         println!(
             "{}",
-            t("init.scaffold_name").replace("{0}", &detected.ios_display_name.clone().unwrap_or_default())
+            t("init.scaffold_name").replace(
+                "{0}",
+                &detected.ios_display_name.clone().unwrap_or_default()
+            )
         );
     }
 }
@@ -1051,11 +1294,23 @@ fn detect(path: &Path) -> Result<Detected> {
         let manifest_path = path.join("android/app/src/main/AndroidManifest.xml");
         if manifest_path.exists() {
             let xml = fs::read_to_string(&manifest_path)?;
-            if let Some(label) = capture(&xml, r#"android:label="([^"]+)""#) {
-                if !label.starts_with("@string/") {
-                    detected.android_label = Some(label);
-                    detected.strings = Some(manifest_path.clone());
-                }
+            if let Some(label) = capture(&xml, r#"android:label="([^"]+)""#)
+                && !label.starts_with("@string/")
+            {
+                detected.android_label = Some(label);
+                detected.strings = Some(manifest_path);
+            }
+        }
+    }
+
+    let release_path = path.join("release.toml");
+    if release_path.exists() {
+        if let Ok(text) = fs::read_to_string(&release_path) {
+            if let Ok(release) = toml::from_str::<ReleaseToml>(&text) {
+                detected.release_name = release.app.name;
+                detected.release_android_id = release.android.package_name;
+                detected.release_ios_id = release.ios.bundle_id;
+                detected.release = Some(release_path);
             }
         }
     }
@@ -1072,7 +1327,11 @@ fn detect(path: &Path) -> Result<Detected> {
     }
 
     if detected.ios_project.is_none() && detected.gradle.is_none() {
-        let key = if detected.pubspec.is_some() { "init.no_native" } else { "init.no_project" };
+        let key = if detected.pubspec.is_some() {
+            "init.no_native"
+        } else {
+            "init.no_project"
+        };
         bail!("{}", t(key).replace("{0}", &path.display().to_string()));
     }
     Ok(detected)
