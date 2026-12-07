@@ -5,6 +5,7 @@ use regex::Regex;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::i18n::t;
 use crate::{Manifest, load_manifest};
 
 const ICON_1024: u32 = 1024;
@@ -77,7 +78,7 @@ pub fn icons(path: &Path, mark: Option<PathBuf>, background: Option<String>) -> 
             1,
         );
         fs::write(&manifest_path, updated)?;
-        println!("and  android:icon adicionado em {}", manifest_path.display());
+        println!("and  {}", t("gen.icon_added").replace("{0}", &manifest_path.display().to_string()));
     }
 
     Ok(())
@@ -144,7 +145,7 @@ pub fn splash(path: &Path, mark: Option<PathBuf>, background: Option<String>) ->
         dictionary.insert("UILaunchScreen".into(), Value::Dictionary(launch));
     }
     root.to_file_xml(&info)?;
-    println!("ios  UILaunchScreen em {}", info.display());
+    println!("ios  {}", t("gen.plist").replace("{0}", &info.display().to_string()));
 
     // Android: a 288dp mark and the two windowSplashScreen attributes.
     let res = android_res(path)?;
@@ -168,9 +169,9 @@ fn resolve_assets(
     let manifest = load_manifest(path).unwrap_or_else(|_| Manifest::fallback());
     let mark_path = mark
         .or_else(|| manifest.assets.mark.clone().map(PathBuf::from))
-        .context("informe --mark ou [assets].mark no sinete-app.toml")?;
+        .context(t("gen.mark"))?;
     let image = image::open(&mark_path)
-        .with_context(|| format!("não consegui abrir {}", mark_path.display()))?
+        .with_context(|| t("gen.mark_open").replace("{0}", &mark_path.display().to_string()))?
         .to_rgba8();
     let colour = hex_color(background.unwrap_or(manifest.assets.background))?;
     Ok((image, colour))
@@ -179,7 +180,7 @@ fn resolve_assets(
 fn hex_color(value: String) -> Result<Rgba<u8>> {
     let text = value.trim().trim_start_matches('#');
     if text.len() != 6 {
-        bail!("cor deve ser #RRGGBB, recebi {value}");
+        bail!("{}", t("gen.color").replace("{0}", &value));
     }
     let channel = |index: usize| {
         u8::from_str_radix(&text[index..index + 2], 16)
@@ -208,7 +209,7 @@ fn stamp(canvas: &mut RgbaImage, mark: &RgbaImage, fraction: f32) {
 pub(crate) fn ios_dir(path: &Path) -> Result<PathBuf> {
     let ios = path.join("ios");
     if !ios.exists() {
-        bail!("{} não tem pasta ios/", path.display());
+        bail!("{}", t("gen.no_ios").replace("{0}", &path.display().to_string()));
     }
     let mut fallback = None;
     for entry in fs::read_dir(&ios)? {
@@ -226,14 +227,14 @@ pub(crate) fn ios_dir(path: &Path) -> Result<PathBuf> {
     if let Some(directory) = fallback {
         return Ok(directory);
     }
-    bail!("nenhuma pasta de app em {}", ios.display())
+    bail!("{}", t("gen.no_app_folder").replace("{0}", &ios.display().to_string()))
 }
 
 fn ios_catalog(path: &Path) -> Result<PathBuf> {
     let app = ios_dir(path)?;
     let catalog = app.join("Assets.xcassets");
     if !catalog.exists() {
-        bail!("{} não existe; crie o asset catalog primeiro", catalog.display());
+        bail!("{}", t("gen.no_catalog").replace("{0}", &catalog.display().to_string()));
     }
     Ok(catalog)
 }
@@ -242,7 +243,7 @@ fn ios_info(path: &Path) -> Result<PathBuf> {
     let app = ios_dir(path)?;
     let info = app.join("Info.plist");
     if !info.exists() {
-        bail!("{} não encontrado", info.display());
+        bail!("{}", t("gen.no_manifest").replace("{0}", &info.display().to_string()));
     }
     Ok(info)
 }
@@ -250,7 +251,7 @@ fn ios_info(path: &Path) -> Result<PathBuf> {
 pub(crate) fn android_res(path: &Path) -> Result<PathBuf> {
     let res = path.join("android/app/src/main/res");
     if !res.exists() {
-        bail!("{} não existe", res.display());
+        bail!("{}", t("gen.no_res").replace("{0}", &res.display().to_string()));
     }
     Ok(res)
 }
@@ -258,7 +259,7 @@ pub(crate) fn android_res(path: &Path) -> Result<PathBuf> {
 fn android_manifest(path: &Path) -> Result<PathBuf> {
     let manifest = path.join("android/app/src/main/AndroidManifest.xml");
     if !manifest.exists() {
-        bail!("{} não encontrado", manifest.display());
+        bail!("{}", t("gen.no_manifest").replace("{0}", &manifest.display().to_string()));
     }
     Ok(manifest)
 }
@@ -278,7 +279,7 @@ fn ensure_color(res: &Path, name: &str, value: &str) -> Result<()> {
             1,
         );
         fs::write(&path, text)?;
-        println!("and  {} em {}", name, path.display());
+        println!("and  {} {}", name, path.display());
     }
     Ok(())
 }
@@ -288,7 +289,7 @@ fn ensure_splash_theme(res: &Path, manifest_path: &Path) -> Result<()> {
     // whole window; the platform attributes alone only style the icon disc.
     let path = res.join("values/styles.xml");
     if !path.exists() {
-        bail!("{} não existe", path.display());
+        bail!("{}", t("gen.no_res").replace("{0}", &path.display().to_string()));
     }
     let mut text = fs::read_to_string(&path)?;
     let legacy = Regex::new(r#"\s*<item name="android:windowSplashScreen[^>]*>[^<]*</item>"#)?;
@@ -304,7 +305,7 @@ fn ensure_splash_theme(res: &Path, manifest_path: &Path) -> Result<()> {
 </resources>"#,
             1,
         );
-        println!("and  NitroUISplashTheme em {}", path.display());
+        println!("and  {}", t("gen.splash_theme").replace("{0}", &path.display().to_string()));
     }
     fs::write(&path, text)?;
 
@@ -312,13 +313,13 @@ fn ensure_splash_theme(res: &Path, manifest_path: &Path) -> Result<()> {
     if !manifest.contains("NitroUISplashTheme") {
         let activity = Regex::new(r#"(<activity\s+android:name="\.MainActivity")"#)?;
         if !activity.is_match(&manifest) {
-            bail!("MainActivity não encontrada em {}", manifest_path.display());
+            bail!("{}", t("gen.no_activity").replace("{0}", &manifest_path.display().to_string()));
         }
         manifest = activity
             .replace(&manifest, r#"$1 android:theme="@style/NitroUISplashTheme""#)
             .to_string();
         fs::write(manifest_path, &manifest)?;
-        println!("and  tema da activity em {}", manifest_path.display());
+        println!("and  {}", t("gen.activity_theme").replace("{0}", &manifest_path.display().to_string()));
     }
     Ok(())
 }
