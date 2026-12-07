@@ -44,6 +44,21 @@ ios  bundle id   com.example.roletadebar com.example.roletadebar ok  ./ios/Nitro
 and  versão      1.0.0      1.0      DIFERE  ./android/app/build.gradle.kts
 ```
 
+## Idioma da ferramenta
+
+As mensagens saem em **inglês por padrão** e em **pt-BR** quando o ambiente pede
+(`LANG`/`LC_ALL`) ou quando você força:
+
+```sh
+sinete verify --lang pt-BR .
+LANG=pt_BR.UTF-8 sinete verify .
+```
+
+O catálogo (`src/i18n.rs`) guarda as duas colunas na mesma linha da tabela, então tradução faltando é
+erro de compilação — não existe texto sem par. Quem quiser outro idioma adiciona uma coluna de
+mensagens; os **locales dos apps** já são livres (`pt-BR`, `es-AR`, `fr`…), com paridade de chaves no
+`verify`.
+
 ## Manifesto
 
 ```toml

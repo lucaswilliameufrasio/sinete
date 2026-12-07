@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod generate;
+mod i18n;
 
 use generate::{android_res, icons, ios_dir, splash};
+use i18n::t;
 
 /// Identity manifest. One file, read by `verify`, written by `init`.
 #[derive(Debug, Serialize, Deserialize)]
@@ -82,8 +84,8 @@ impl Manifest {
 fn load_manifest(path: &Path) -> Result<Manifest> {
     let file = path.join("sinete-app.toml");
     let raw = fs::read_to_string(&file)
-        .with_context(|| format!("{} não encontrado", file.display()))?;
-    toml::from_str(&raw).context("sinete-app.toml inválido")
+        .with_context(|| t("verify.missing").replace("{0}", &file.display().to_string()))?;
+    toml::from_str(&raw).context(t("verify.invalid"))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -144,6 +146,9 @@ struct Check {
     about = "Stamps app identity across native projects and verifies every surface agrees"
 )]
 struct Cli {
+    /// Output language: en or pt-BR (defaults to the system locale)
+    #[arg(long, global = true, value_name = "en|pt-BR")]
+    lang: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -218,6 +223,7 @@ fn main() -> ExitCode {
 
 fn run() -> Result<ExitCode> {
     let cli = Cli::parse();
+    i18n::init(cli.lang.as_deref());
     match cli.command {
         Command::Init { path, force } => init(&path, force),
         Command::Icons { path, mark, background } => {
@@ -241,7 +247,7 @@ fn init(path: &Path, force: bool) -> Result<ExitCode> {
     let detected = detect(path)?;
     let manifest_path = path.join("sinete-app.toml");
     if manifest_path.exists() && !force {
-        bail!("{} já existe; use --force para sobrescrever", manifest_path.display());
+        bail!("{}", t("init.exists").replace("{0}", &manifest_path.display().to_string()));
     }
 
     let slug = path
@@ -264,7 +270,7 @@ fn init(path: &Path, force: bool) -> Result<ExitCode> {
                 .ios_version
                 .clone()
                 .or_else(|| detected.android_version.clone())
-                .context("nenhuma versão encontrada no projeto iOS nem no Android")?,
+                .context(t("init.no_version"))?,
             build: detected
                 .ios_build
                 .clone()
@@ -273,14 +279,14 @@ fn init(path: &Path, force: bool) -> Result<ExitCode> {
                 .unwrap_or(1),
         },
         ios: IosSection {
-            bundle_id: detected.ios_bundle_id.clone().context("CFBundleIdentifier não encontrado (pbxproj)")?,
+            bundle_id: detected.ios_bundle_id.clone().context(t("init.no_bundle"))?,
             display_name: detected.ios_display_name.clone().unwrap_or_default(),
         },
         android: AndroidSection {
             application_id: detected
                 .android_app_id
                 .clone()
-                .context("applicationId não encontrado no build.gradle")?,
+                .context(t("init.no_app_id"))?,
             namespace: detected.android_namespace.clone().unwrap_or_default(),
             display_name: detected.android_label.clone().unwrap_or_default(),
         },
@@ -294,9 +300,9 @@ fn init(path: &Path, force: bool) -> Result<ExitCode> {
 
     let text = toml::to_string_pretty(&manifest)?;
     fs::write(&manifest_path, format!("# Identidade do app. Edite aqui; `sinete verify` confere as superfícies.\n{text}"))
-        .with_context(|| format!("não consegui escrever {}", manifest_path.display()))?;
+        .with_context(|| t("gen.write_failed").replace("{0}", &manifest_path.display().to_string()))?;
 
-    println!("sinete-app.toml escrito em {}", manifest_path.display());
+    println!("{}", t("init.written").replace("{0}", &manifest_path.display().to_string()));
     println!();
     report_conflicts(&detected);
     Ok(ExitCode::SUCCESS)
@@ -377,7 +383,7 @@ fn i18n(path: &Path) -> Result<ExitCode> {
 
     if manifest.i18n.names.len() < locales.len() {
         println!();
-        println!("traduza o nome em [i18n.names] do sinete-app.toml; sem isso todos os locales usam \"{}\".", manifest.app.name);
+        println!("{}", t("i18n.hint").replace("{0}", &manifest.app.name));
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -448,7 +454,7 @@ fn parity_check(surface: &str, counts: &[(String, usize)], source: &Option<PathB
     let ok = counts.iter().all(|(_, count)| *count == first);
     Check {
         surface: surface.into(),
-        manifest: "iguais".into(),
+        manifest: t("parity.equal").into(),
         project: summary,
         ok,
         source: source
@@ -461,7 +467,7 @@ fn parity_check(surface: &str, counts: &[(String, usize)], source: &Option<PathB
 fn version(path: &Path, next: &str, build: Option<u64>, dry_run: bool) -> Result<ExitCode> {
     let semver = Regex::new(r"^\d+\.\d+\.\d+$")?;
     if !semver.is_match(next) {
-        bail!("versão deve ser MAJOR.MINOR.PATCH (ex.: 1.2.0), recebi {next}");
+        bail!("{}", t("version.semver").replace("{0}", next));
     }
 
     let mut manifest = load_manifest(path)?;
@@ -469,7 +475,7 @@ fn version(path: &Path, next: &str, build: Option<u64>, dry_run: bool) -> Result
     let old_build = manifest.app.build;
     let new_build = build.unwrap_or(old_build + 1);
     if new_build <= old_build {
-        eprintln!("aviso: build {new_build} não é maior que o atual {old_build}");
+        eprintln!("{}", t("version.build_warn").replace("{0}", &new_build.to_string()).replace("{1}", &old_build.to_string()));
     }
 
     let detected = detect(path)?;
@@ -519,9 +525,13 @@ fn version(path: &Path, next: &str, build: Option<u64>, dry_run: bool) -> Result
             fs::write(&manifest_path, &updated)?;
         }
         println!(
-            "{} {}  versão {old_version} → {next}, build {old_build} → {new_build}",
-            if dry_run { "dry  " } else { "write" },
-            manifest_path.display()
+            "{}",
+            t("version.summary")
+                .replace("{0}", &format!("{} {}", if dry_run { t("dry") } else { t("write") }, manifest_path.display()))
+                .replace("{1}", &old_version)
+                .replace("{2}", next)
+                .replace("{3}", &old_build.to_string())
+                .replace("{4}", &new_build.to_string())
         );
         touched += 1;
     }
@@ -530,7 +540,7 @@ fn version(path: &Path, next: &str, build: Option<u64>, dry_run: bool) -> Result
     manifest.app.build = new_build;
 
     if touched == 0 {
-        println!("nada a mudar: tudo já estava em {next} (build {new_build}).");
+        println!("{}", t("version.nothing").replace("{0}", next).replace("{1}", &new_build.to_string()));
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -549,12 +559,12 @@ fn replace_in(file: &Path, pairs: &[(String, String)], dry_run: bool) -> Result<
     if !dry_run {
         fs::write(file, &text)?;
     }
-    println!("{} {}", if dry_run { "dry  " } else { "write" }, file.display());
+    println!("{} {}", if dry_run { t("dry") } else { t("write") }, file.display());
     Ok(1)
 }
 
 fn verify(path: &Path, json: bool) -> Result<ExitCode> {
-    let manifest = load_manifest(path).context("rode `sinete init` primeiro")?;
+    let manifest = load_manifest(path).context(t("verify.missing").replace("{0}", "sinete-app.toml"))?;
     let detected = detect(path)?;
 
     let checks = vec![
@@ -565,13 +575,13 @@ fn verify(path: &Path, json: bool) -> Result<ExitCode> {
             &detected.ios_project,
         ),
         check(
-            "ios  nome",
+            t("s.ios_name"),
             &manifest.ios.display_name,
             &detected.ios_display_name,
             &detected.ios_info,
         ),
         check(
-            "ios  versão",
+            t("s.ios_version"),
             &manifest.app.version,
             &detected.ios_version,
             &detected.ios_project,
@@ -595,13 +605,13 @@ fn verify(path: &Path, json: bool) -> Result<ExitCode> {
             &detected.gradle,
         ),
         check(
-            "and  nome",
+            t("s.and_name"),
             &manifest.android.display_name,
             &detected.android_label,
             &detected.strings,
         ),
         check(
-            "and  versão",
+            t("s.and_version"),
             &manifest.app.version,
             &detected.android_version,
             &detected.gradle,
@@ -617,7 +627,7 @@ fn verify(path: &Path, json: bool) -> Result<ExitCode> {
     let mut checks = checks;
     if detected.ota.is_some() {
         checks.push(check(
-            "ota  versão",
+            t("s.ota_version"),
             &manifest.app.version,
             &detected.ota_version,
             &detected.ota,
@@ -634,8 +644,8 @@ fn verify(path: &Path, json: bool) -> Result<ExitCode> {
         if let Ok((ios, android)) = locale_keys(path, &manifest) {
             let ios_source = ios_dir(path).ok().map(|dir| dir.join("Localizable.strings"));
             let android_source = android_res(path).ok().map(|res| res.join("strings.xml"));
-            checks.push(parity_check("i18n chaves ios", &ios, &ios_source));
-            checks.push(parity_check("i18n chaves and", &android, &android_source));
+            checks.push(parity_check(t("s.i18n_ios"), &ios, &ios_source));
+            checks.push(parity_check(t("s.i18n_and"), &android, &android_source));
         }
     }
 
@@ -661,7 +671,7 @@ fn verify(path: &Path, json: bool) -> Result<ExitCode> {
             + 2;
         println!(
             "{:<surface_width$} {:<manifest_width$} {:<project_width$} {:<6} {}",
-            "superfície", "manifesto", "projeto", "estado", "fonte"
+            t("th.surface"), t("th.manifest"), t("th.project"), t("th.state"), t("th.source")
         );
         for check in &checks {
             println!(
@@ -669,15 +679,20 @@ fn verify(path: &Path, json: bool) -> Result<ExitCode> {
                 check.surface,
                 check.manifest,
                 check.project,
-                if check.ok { "ok" } else { "DIFERE" },
+                if check.ok { "ok" } else { t("state.differs") },
                 check.source
             );
         }
         println!();
         if failures == 0 {
-            println!("{}/{} superfícies concordam.", checks.len(), checks.len());
+            println!("{}", t("verify.green").replace("{0}", &checks.len().to_string()).replace("{1}", &checks.len().to_string()));
         } else {
-            println!("{failures} de {} superfícies divergem.", checks.len());
+            println!(
+                "{}",
+                t("verify.red")
+                    .replace("{0}", &failures.to_string())
+                    .replace("{1}", &checks.len().to_string())
+            );
         }
     }
 
@@ -697,7 +712,7 @@ fn check(surface: &str, expected: &str, actual: &Option<String>, source: &Option
         source: source
             .as_ref()
             .map(|path| path.display().to_string())
-            .unwrap_or_else(|| "(não encontrado)".into()),
+            .unwrap_or_else(|| "(missing)".into()),
     }
 }
 
@@ -712,7 +727,7 @@ fn report_conflicts(detected: &Detected) {
         .map(|(platform, value)| format!("{platform} {}", value.clone().unwrap()))
         .collect();
     if values.len() > 1 {
-        println!("versão: {} — o manifesto guarda uma só; `verify` acusa a diferença.", values.join(", "));
+        println!("{}", t("init.conflict_version").replace("{0}", &values.join(", ")));
     }
     if detected
         .ios_display_name
@@ -721,8 +736,8 @@ fn report_conflicts(detected: &Detected) {
         .unwrap_or(false)
     {
         println!(
-            "nome: '{}' parece o nome do scaffold; edite `app.name` para o nome do produto.",
-            detected.ios_display_name.clone().unwrap_or_default()
+            "{}",
+            t("init.scaffold_name").replace("{0}", &detected.ios_display_name.clone().unwrap_or_default())
         );
     }
 }
@@ -776,10 +791,7 @@ fn detect(path: &Path) -> Result<Detected> {
     }
 
     if detected.ios_project.is_none() && detected.gradle.is_none() {
-        bail!(
-            "nenhum projeto iOS nem Android em {} — sinete ainda fala NitroUI (ios/*.xcodeproj + android/app/build.gradle.kts)",
-            path.display()
-        );
+        bail!("{}", t("init.no_project").replace("{0}", &path.display().to_string()));
     }
     Ok(detected)
 }
