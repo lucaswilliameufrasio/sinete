@@ -24,6 +24,7 @@ No `nitro-toys` o primeiro `verify` já achou uma: o iOS dizia `1.0.0` e o Andro
 sinete init .          # lê os projetos nativos e escreve sinete-app.toml
 sinete verify .        # compara; exit 1 se alguma superfície divergir
 sinete verify . --json # saída para CI
+sinete version 1.2.0   # escreve iOS, Android, OTA e o manifesto de uma vez
 sinete icons .         # AppIcon (iOS) + mipmap/adaptive (Android) a partir do mark
 sinete splash .        # launch screen iOS + tema de splash Android 12
 ```
@@ -69,12 +70,12 @@ de conflitos mostra onde as plataformas já discordam.
 `init`/`verify` são read-only; `icons` e `splash` escrevem **só** assets gerados e as chaves de
 launch/tema. Nenhum comando renomeia bundle id ainda.
 
-Feito: manifesto + verify, ícones e splash (iOS e Android), com as duas plataformas buildando.
+Feito: manifesto + verify (11 superfícies, incluindo o cliente OTA), ícones, splash e `version`
+(iOS, Android, OTA e manifesto de uma vez), com as duas plataformas buildando.
 
 Próximo, em ordem de risco — detalhado em [`docs/roadmap.md`](docs/roadmap.md):
 
-1. `sinete version 1.2.3 --build 42` — uma fonte para binário, OTA e `release.toml` do `mobile-release`.
-2. `sinete i18n` — catálogos `en` (padrão) e `pt-BR`, com paridade de chaves.
+1. `sinete i18n` — catálogos `en` (padrão) e `pt-BR`, com paridade de chaves.
 3. `sinete identity --dry-run` → `--apply` — nome e bundle id, com diff e recusa em drift.
 4. Adapter Flutter (`pubspec.yaml` + `ios/Runner` + `android/app`).
 
