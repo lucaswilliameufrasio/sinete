@@ -157,7 +157,7 @@ struct Detected {
     release_android_id: Option<String>,
 }
 
-/// The parts of `mobile-release`'s release.toml that carry identity.
+/// The parts of the distribution CLI's release.toml that carry identity.
 #[derive(Debug, Default, Deserialize)]
 struct ReleaseToml {
     #[serde(default)]

@@ -16,7 +16,7 @@ O mesmo dado mora em quatro lugares e ninguém confere:
 - Android: `namespace`, `applicationId`, `versionName`, `versionCode` no `build.gradle.kts`, mais
   `app_name` em `res/values/strings.xml`.
 
-No `nitro-toys` o primeiro `verify` já achou uma: o iOS dizia `1.0.0` e o Android `1.0`.
+No primeiro app de teste, o `verify` já achou uma: o iOS dizia `1.0.0` e o Android `1.0`.
 
 ## Uso
 
@@ -91,7 +91,7 @@ de conflitos mostra onde as plataformas já discordam.
 Fora de escopo, por decisão de produto:
 
 - CLIs, serviços e bibliotecas (Rust, Go, Node): não têm app nativo; versão × tag × artefato é
-  assunto de release (`mobile-release`, `cargo-dist`), não de identidade de app.
+  assunto de release (`cargo-dist` e o CLI de distribuição), não de identidade de app.
 - Backends e sites: idem.
 - Publicação em loja, assinatura e provisioning: o `sinete` avisa quando um id muda, mas não assina.
 
