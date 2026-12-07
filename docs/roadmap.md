@@ -92,7 +92,8 @@ ferramenta, não uma stack que ela suporte.
 
 ## 7. Ordem de execução
 
-1. `sinete icons`, `sinete splash`, `sinete version`, `sinete i18n` e `sinete identity` — feitos; geram iOS (AppIcon, colorset, imageset,
+1. `sinete icons`, `sinete splash`, `sinete version`, `sinete i18n` e `sinete identity` — feitos,
+   com rollback em falha parcial e recusa quando o projeto já divergiu; geram iOS (AppIcon, colorset, imageset,
    `UILaunchScreen`) e Android (mipmap, adaptive icon, `NitroUISplashTheme`) a partir de um mark.
-2. Adapter Flutter (`pubspec.yaml` + `ios/Runner` + `android/app`) e leitura do `release.toml`.
-3. Workflows de release do `sinete` (prepare + dist), no molde do `tailmux`.
+2. Leitura/escrita do `release.toml` do `mobile-release` (version já escreve nas plataformas).
+3. ~~Workflows de release~~ — feitos (`prepare-release` + `release` do cargo-dist).
