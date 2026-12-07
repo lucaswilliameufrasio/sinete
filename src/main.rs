@@ -7,12 +7,57 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod generate;
+
+use generate::{icons, splash};
+
 /// Identity manifest. One file, read by `verify`, written by `init`.
 #[derive(Debug, Serialize, Deserialize)]
 struct Manifest {
     app: AppSection,
     ios: IosSection,
     android: AndroidSection,
+    #[serde(default)]
+    assets: AssetsSection,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct AssetsSection {
+    /// PNG with transparency used for icon and splash.
+    #[serde(default)]
+    mark: Option<String>,
+    /// Brand background, `#RRGGBB`.
+    #[serde(default = "default_background")]
+    background: String,
+}
+
+impl Default for AssetsSection {
+    fn default() -> Self {
+        Self { mark: None, background: default_background() }
+    }
+}
+
+fn default_background() -> String {
+    "#F7F1E4".into()
+}
+
+impl Manifest {
+    /// Used by generators when the manifest is not there yet.
+    fn fallback() -> Self {
+        Self {
+            app: AppSection { name: String::new(), slug: String::new(), version: "0.0.0".into(), build: 0 },
+            ios: IosSection { bundle_id: String::new(), display_name: String::new() },
+            android: AndroidSection { application_id: String::new(), namespace: String::new(), display_name: String::new() },
+            assets: AssetsSection::default(),
+        }
+    }
+}
+
+fn load_manifest(path: &Path) -> Result<Manifest> {
+    let file = path.join("sinete-app.toml");
+    let raw = fs::read_to_string(&file)
+        .with_context(|| format!("{} não encontrado", file.display()))?;
+    toml::from_str(&raw).context("sinete-app.toml inválido")
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -76,15 +121,35 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Read the native projects and write app.toml from what they say today
+    /// Read the native projects and write sinete-app.toml from what they say today
     Init {
         #[arg(default_value = ".")]
         path: PathBuf,
-        /// Overwrite an existing app.toml
+        /// Overwrite an existing sinete-app.toml
         #[arg(long)]
         force: bool,
     },
-    /// Compare app.toml against every surface; exits 1 on divergence
+    /// Generate AppIcon / adaptive icon from the mark in the manifest
+    Icons {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// PNG with transparency; overrides [assets] mark
+        #[arg(long)]
+        mark: Option<PathBuf>,
+        /// Brand background, #RRGGBB; overrides [assets] background
+        #[arg(long)]
+        background: Option<String>,
+    },
+    /// Generate the launch screen assets (iOS catalog, Android 12 theme)
+    Splash {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        mark: Option<PathBuf>,
+        #[arg(long)]
+        background: Option<String>,
+    },
+    /// Compare sinete-app.toml against every surface; exits 1 on divergence
     Verify {
         #[arg(default_value = ".")]
         path: PathBuf,
@@ -108,13 +173,21 @@ fn run() -> Result<ExitCode> {
     let cli = Cli::parse();
     match cli.command {
         Command::Init { path, force } => init(&path, force),
+        Command::Icons { path, mark, background } => {
+            icons(&path, mark, background)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Splash { path, mark, background } => {
+            splash(&path, mark, background)?;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Verify { path, json } => verify(&path, json),
     }
 }
 
 fn init(path: &Path, force: bool) -> Result<ExitCode> {
     let detected = detect(path)?;
-    let manifest_path = path.join("app.toml");
+    let manifest_path = path.join("sinete-app.toml");
     if manifest_path.exists() && !force {
         bail!("{} já existe; use --force para sobrescrever", manifest_path.display());
     }
@@ -159,23 +232,21 @@ fn init(path: &Path, force: bool) -> Result<ExitCode> {
             namespace: detected.android_namespace.clone().unwrap_or_default(),
             display_name: detected.android_label.clone().unwrap_or_default(),
         },
+        assets: AssetsSection::default(),
     };
 
     let text = toml::to_string_pretty(&manifest)?;
     fs::write(&manifest_path, format!("# Identidade do app. Edite aqui; `sinete verify` confere as superfícies.\n{text}"))
         .with_context(|| format!("não consegui escrever {}", manifest_path.display()))?;
 
-    println!("app.toml escrito em {}", manifest_path.display());
+    println!("sinete-app.toml escrito em {}", manifest_path.display());
     println!();
     report_conflicts(&detected);
     Ok(ExitCode::SUCCESS)
 }
 
 fn verify(path: &Path, json: bool) -> Result<ExitCode> {
-    let manifest_path = path.join("app.toml");
-    let raw = fs::read_to_string(&manifest_path)
-        .with_context(|| format!("{} não encontrado; rode `sinete init` primeiro", manifest_path.display()))?;
-    let manifest: Manifest = toml::from_str(&raw).context("app.toml inválido")?;
+    let manifest = load_manifest(path).context("rode `sinete init` primeiro")?;
     let detected = detect(path)?;
 
     let checks = vec![
