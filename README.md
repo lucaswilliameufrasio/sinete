@@ -120,6 +120,18 @@ Próximo, em ordem de risco — detalhado em [`docs/roadmap.md`](docs/roadmap.md
 3. `sinete identity --dry-run` → `--apply` — nome e bundle id, com diff e recusa em drift.
 4. Adapter Flutter (`pubspec.yaml` + `ios/Runner` + `android/app`).
 
+## Release
+
+- `dist-workspace.toml`: `cargo-dist` 0.32.0, mesmos targets do `tailmux` (macOS/Linux arm64+x86_64 e
+  Windows x64), installers shell/powershell, `~/.local/bin`.
+- `.github/workflows/prepare-release.yml`: `workflow_dispatch` com `version`, valida semver, gera
+  `CHANGELOG.md` com `git-cliff`, sobe versão no `Cargo.toml`, regenera o lock e abre PR.
+- `.github/workflows/release.yml`: gerado pelo `cargo-dist`, dispara na tag `v*`, monta artefatos e
+  publica o GitHub Release.
+
+> Os dois workflows estão no repositório local, mas o push deles exige token com escopo `workflow`:
+> `gh auth refresh -h github.com -s workflow` e depois `git push`.
+
 ## Instalar
 
 ```sh
