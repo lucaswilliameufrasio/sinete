@@ -84,8 +84,7 @@ ficam só release/publish e o que depende de macOS/Windows. Nunca acompanhar CI 
 
 ## 6. Ordem de execução
 
-1. `sinete icons`, `sinete splash`, `sinete version` e `sinete i18n` — feitos; geram iOS (AppIcon, colorset, imageset,
+1. `sinete icons`, `sinete splash`, `sinete version`, `sinete i18n` e `sinete identity` — feitos; geram iOS (AppIcon, colorset, imageset,
    `UILaunchScreen`) e Android (mipmap, adaptive icon, `NitroUISplashTheme`) a partir de um mark.
-2. `sinete identity --dry-run` → `--apply` — nome e ids, com diff.
-3. Adapter Flutter (`pubspec.yaml` + `ios/Runner` + `android/app`) e leitura do `release.toml`.
-4. Workflows de release do `sinete` (prepare + dist), no molde do `tailmux`.
+2. Adapter Flutter (`pubspec.yaml` + `ios/Runner` + `android/app`) e leitura do `release.toml`.
+3. Workflows de release do `sinete` (prepare + dist), no molde do `tailmux`.
