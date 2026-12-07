@@ -97,6 +97,9 @@ struct Detected {
     android_build: Option<String>,
     strings: Option<PathBuf>,
     android_label: Option<String>,
+    ota: Option<PathBuf>,
+    ota_version: Option<String>,
+    ota_native: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -149,6 +152,19 @@ enum Command {
         #[arg(long)]
         background: Option<String>,
     },
+    /// Write one version everywhere: iOS, Android, OTA client and the manifest
+    Version {
+        /// Semver, e.g. 1.2.0
+        version: String,
+        /// Build number; defaults to the current + 1
+        #[arg(long)]
+        build: Option<u64>,
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Show the changes without writing
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Compare sinete-app.toml against every surface; exits 1 on divergence
     Verify {
         #[arg(default_value = ".")]
@@ -181,6 +197,7 @@ fn run() -> Result<ExitCode> {
             splash(&path, mark, background)?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Version { version: next, build, path, dry_run } => version(&path, &next, build, dry_run),
         Command::Verify { path, json } => verify(&path, json),
     }
 }
@@ -245,6 +262,101 @@ fn init(path: &Path, force: bool) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn version(path: &Path, next: &str, build: Option<u64>, dry_run: bool) -> Result<ExitCode> {
+    let semver = Regex::new(r"^\d+\.\d+\.\d+$")?;
+    if !semver.is_match(next) {
+        bail!("versão deve ser MAJOR.MINOR.PATCH (ex.: 1.2.0), recebi {next}");
+    }
+
+    let mut manifest = load_manifest(path)?;
+    let old_version = manifest.app.version.clone();
+    let old_build = manifest.app.build;
+    let new_build = build.unwrap_or(old_build + 1);
+    if new_build <= old_build {
+        eprintln!("aviso: build {new_build} não é maior que o atual {old_build}");
+    }
+
+    let detected = detect(path)?;
+    let mut touched = 0;
+
+    if let Some(pbx) = &detected.ios_project {
+        touched += replace_in(
+            pbx,
+            &[
+                (r"MARKETING_VERSION = [^;]+;".into(), format!("MARKETING_VERSION = {next};")),
+                (
+                    r"CURRENT_PROJECT_VERSION = [^;]+;".into(),
+                    format!("CURRENT_PROJECT_VERSION = {new_build};"),
+                ),
+            ],
+            dry_run,
+        )?;
+    }
+    if let Some(gradle) = &detected.gradle {
+        touched += replace_in(
+            gradle,
+            &[
+                (r#"versionName = "[^"]*""#.into(), format!(r#"versionName = "{next}""#)),
+                (r"versionCode = \d+".into(), format!("versionCode = {new_build}")),
+            ],
+            dry_run,
+        )?;
+    }
+    if let Some(ota) = &detected.ota {
+        touched += replace_in(
+            ota,
+            &[
+                (r"version: '[^']*'".into(), format!("version: '{next}'")),
+                (r"native: \d+".into(), format!("native: {new_build}")),
+            ],
+            dry_run,
+        )?;
+    }
+
+    let manifest_path = path.join("sinete-app.toml");
+    let raw = fs::read_to_string(&manifest_path)?;
+    let updated = raw
+        .replacen(&format!("version = \"{old_version}\""), &format!("version = \"{next}\""), 1)
+        .replacen(&format!("build = {old_build}"), &format!("build = {new_build}"), 1);
+    if updated != raw {
+        if !dry_run {
+            fs::write(&manifest_path, &updated)?;
+        }
+        println!(
+            "{} {}  versão {old_version} → {next}, build {old_build} → {new_build}",
+            if dry_run { "dry  " } else { "write" },
+            manifest_path.display()
+        );
+        touched += 1;
+    }
+
+    manifest.app.version = next.into();
+    manifest.app.build = new_build;
+
+    if touched == 0 {
+        println!("nada a mudar: tudo já estava em {next} (build {new_build}).");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Replaces every match of each pattern and prints what changed per file.
+fn replace_in(file: &Path, pairs: &[(String, String)], dry_run: bool) -> Result<usize> {
+    let original = fs::read_to_string(file)?;
+    let mut text = original.clone();
+    for (pattern, value) in pairs {
+        let regex = Regex::new(pattern)?;
+        text = regex.replace_all(&text, value.as_str()).to_string();
+    }
+    if text == original {
+        return Ok(0);
+    }
+    if !dry_run {
+        fs::write(file, &text)?;
+    }
+    println!("{} {}", if dry_run { "dry  " } else { "write" }, file.display());
+    Ok(1)
+}
+
 fn verify(path: &Path, json: bool) -> Result<ExitCode> {
     let manifest = load_manifest(path).context("rode `sinete init` primeiro")?;
     let detected = detect(path)?;
@@ -305,6 +417,22 @@ fn verify(path: &Path, json: bool) -> Result<ExitCode> {
             &detected.gradle,
         ),
     ];
+
+    let mut checks = checks;
+    if detected.ota.is_some() {
+        checks.push(check(
+            "ota  versão",
+            &manifest.app.version,
+            &detected.ota_version,
+            &detected.ota,
+        ));
+        checks.push(check(
+            "ota  native",
+            &manifest.app.build.to_string(),
+            &detected.ota_native,
+            &detected.ota,
+        ));
+    }
 
     let failures = checks.iter().filter(|check| !check.ok).count();
 
@@ -429,6 +557,17 @@ fn detect(path: &Path) -> Result<Detected> {
         let text = fs::read_to_string(&strings)?;
         detected.android_label = capture(&text, r#"<string name="app_name">([^<]+)</string>"#);
         detected.strings = Some(strings);
+    }
+
+    let ota = path.join("src/ota.ts");
+    if ota.exists() {
+        let text = fs::read_to_string(&ota)?;
+        // `native:` and the quoted `version:` only exist in OTA_CONFIG, so a
+        // plain search is safe here — matching the first `{` would stop early
+        // at Platform.select({...}).
+        detected.ota_version = capture(&text, r"version:\s*'([^']+)'");
+        detected.ota_native = capture(&text, r"native:\s*(\d+)");
+        detected.ota = Some(ota);
     }
 
     if detected.ios_project.is_none() && detected.gradle.is_none() {
