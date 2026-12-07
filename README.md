@@ -129,8 +129,8 @@ Próximo, em ordem de risco — detalhado em [`docs/roadmap.md`](docs/roadmap.md
 - `.github/workflows/release.yml`: gerado pelo `cargo-dist`, dispara na tag `v*`, monta artefatos e
   publica o GitHub Release.
 
-> Os dois workflows estão no repositório local, mas o push deles exige token com escopo `workflow`:
-> `gh auth refresh -h github.com -s workflow` e depois `git push`.
+> Push por SSH (`git@github.com:…`) aceita `.github/workflows/*` normalmente. Via HTTPS com o token
+> OAuth do `gh`, o GitHub exige o escopo `workflow` (`gh auth refresh -h github.com -s workflow`).
 
 ## Instalar
 
