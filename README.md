@@ -25,6 +25,7 @@ sinete init .          # lê os projetos nativos e escreve sinete-app.toml
 sinete verify .        # compara; exit 1 se alguma superfície divergir
 sinete verify . --json # saída para CI
 sinete version 1.2.0   # escreve iOS, Android, OTA e o manifesto de uma vez
+sinete i18n .          # catálogos por locale (en padrão, pt-BR) + nome localizado
 sinete icons .         # AppIcon (iOS) + mipmap/adaptive (Android) a partir do mark
 sinete splash .        # launch screen iOS + tema de splash Android 12
 ```
@@ -70,8 +71,8 @@ de conflitos mostra onde as plataformas já discordam.
 `init`/`verify` são read-only; `icons` e `splash` escrevem **só** assets gerados e as chaves de
 launch/tema. Nenhum comando renomeia bundle id ainda.
 
-Feito: manifesto + verify (11 superfícies, incluindo o cliente OTA), ícones, splash e `version`
-(iOS, Android, OTA e manifesto de uma vez), com as duas plataformas buildando.
+Feito: manifesto + verify (13 superfícies: iOS, Android, OTA e paridade de i18n), ícones, splash,
+`version` e `i18n`, com as duas plataformas buildando.
 
 Próximo, em ordem de risco — detalhado em [`docs/roadmap.md`](docs/roadmap.md):
 

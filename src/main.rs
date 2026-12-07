@@ -3,13 +3,14 @@ use clap::{Parser, Subcommand};
 use plist::Value;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod generate;
 
-use generate::{icons, splash};
+use generate::{android_res, icons, ios_dir, splash};
 
 /// Identity manifest. One file, read by `verify`, written by `init`.
 #[derive(Debug, Serialize, Deserialize)]
@@ -19,6 +20,30 @@ struct Manifest {
     android: AndroidSection,
     #[serde(default)]
     assets: AssetsSection,
+    #[serde(default)]
+    i18n: I18nSection,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct I18nSection {
+    /// Locale used when the device asks for something we do not ship.
+    #[serde(default = "default_locale")]
+    default: String,
+    #[serde(default)]
+    locales: Vec<String>,
+    /// Localized display name per locale; falls back to [app].name.
+    #[serde(default)]
+    names: HashMap<String, String>,
+}
+
+impl Default for I18nSection {
+    fn default() -> Self {
+        Self { default: default_locale(), locales: vec![], names: HashMap::new() }
+    }
+}
+
+fn default_locale() -> String {
+    "en".into()
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -49,6 +74,7 @@ impl Manifest {
             ios: IosSection { bundle_id: String::new(), display_name: String::new() },
             android: AndroidSection { application_id: String::new(), namespace: String::new(), display_name: String::new() },
             assets: AssetsSection::default(),
+            i18n: I18nSection::default(),
         }
     }
 }
@@ -165,6 +191,11 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Scaffold per-locale name catalogs on iOS and Android
+    I18n {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
     /// Compare sinete-app.toml against every surface; exits 1 on divergence
     Verify {
         #[arg(default_value = ".")]
@@ -198,6 +229,10 @@ fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Version { version: next, build, path, dry_run } => version(&path, &next, build, dry_run),
+        Command::I18n { path } => {
+            i18n(&path)?;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Verify { path, json } => verify(&path, json),
     }
 }
@@ -250,6 +285,11 @@ fn init(path: &Path, force: bool) -> Result<ExitCode> {
             display_name: detected.android_label.clone().unwrap_or_default(),
         },
         assets: AssetsSection::default(),
+        i18n: I18nSection {
+            default: "en".into(),
+            locales: vec!["en".into(), "pt-BR".into()],
+            names: HashMap::new(),
+        },
     };
 
     let text = toml::to_string_pretty(&manifest)?;
@@ -260,6 +300,162 @@ fn init(path: &Path, force: bool) -> Result<ExitCode> {
     println!();
     report_conflicts(&detected);
     Ok(ExitCode::SUCCESS)
+}
+
+fn i18n(path: &Path) -> Result<ExitCode> {
+    let manifest = load_manifest(path)?;
+    let locales = if manifest.i18n.locales.is_empty() {
+        vec![manifest.i18n.default.clone()]
+    } else {
+        manifest.i18n.locales.clone()
+    };
+    let name_for = |locale: &str| {
+        manifest
+            .i18n
+            .names
+            .get(locale)
+            .cloned()
+            .unwrap_or_else(|| manifest.app.name.clone())
+    };
+
+    let app_dir = ios_dir(path)?;
+    let res = android_res(path)?;
+
+    for locale in &locales {
+        let name = name_for(locale);
+
+        // iOS: InfoPlist.strings localizes the display name; Localizable.strings
+        // carries UI keys and is created empty for later translation.
+        let lproj = app_dir.join(format!("{locale}.lproj"));
+        fs::create_dir_all(&lproj)?;
+        let info = lproj.join("InfoPlist.strings");
+        fs::write(
+            &info,
+            format!("/* Nome exibido */\n\"CFBundleDisplayName\" = \"{name}\";\n"),
+        )?;
+        println!("ios  {}", info.display());
+
+        let localizable = lproj.join("Localizable.strings");
+        if !localizable.exists() {
+            fs::write(
+                &localizable,
+                "/* Chaves de UI deste app. `sinete verify` confere paridade entre locales. */\n",
+            )?;
+            println!("ios  {}", localizable.display());
+        }
+
+        // Android: values/ is the default locale; others get values-<tag>.
+        let qualifier = android_qualifier(locale, &manifest.i18n.default);
+        let directory = res.join(qualifier);
+        fs::create_dir_all(&directory)?;
+        let strings = directory.join("strings.xml");
+        ensure_string(&strings, "app_name", &name)?;
+        println!("and  {}", strings.display());
+    }
+
+    // The base surfaces (Info.plist, values/strings.xml) hold the default
+    // locale's name; locale catalogs override it at runtime.
+    let default_name = name_for(&manifest.i18n.default);
+    let info = ios_dir(path)?.join("Info.plist");
+    if info.exists() {
+        if let Ok(mut root) = plist::Value::from_file(&info) {
+            if let Some(dictionary) = root.as_dictionary_mut() {
+                dictionary.insert("CFBundleDisplayName".into(), plist::Value::String(default_name.clone()));
+                root.to_file_xml(&info)?;
+                println!("ios  CFBundleDisplayName em {}", info.display());
+            }
+        }
+    }
+    let manifest_path = path.join("sinete-app.toml");
+    let raw = fs::read_to_string(&manifest_path)?;
+    let display = Regex::new(r#"display_name = "[^"]*""#)?;
+    let updated = display.replace_all(&raw, format!("display_name = \"{default_name}\"")).to_string();
+    if updated != raw {
+        fs::write(&manifest_path, updated)?;
+        println!("write {}", manifest_path.display());
+    }
+
+    if manifest.i18n.names.len() < locales.len() {
+        println!();
+        println!("traduza o nome em [i18n.names] do sinete-app.toml; sem isso todos os locales usam \"{}\".", manifest.app.name);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `pt-BR` → `values-pt-rBR`; the default locale uses plain `values`.
+fn android_qualifier(locale: &str, default: &str) -> String {
+    if locale == default {
+        return "values".into();
+    }
+    let mut parts = locale.splitn(2, '-');
+    let language = parts.next().unwrap_or(locale).to_lowercase();
+    match parts.next() {
+        Some(region) if !region.is_empty() => format!("values-{language}-r{}", region.to_uppercase()),
+        _ => format!("values-{language}"),
+    }
+}
+
+fn ensure_string(path: &Path, key: &str, value: &str) -> Result<()> {
+    fs::create_dir_all(path.parent().unwrap())?;
+    let mut text = if path.exists() {
+        fs::read_to_string(path)?
+    } else {
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n</resources>\n".to_string()
+    };
+    let entry = format!("    <string name=\"{key}\">{value}</string>");
+    let existing = Regex::new(&format!(r#"\s*<string name="{key}">[^<]*</string>"#))?;
+    text = if existing.is_match(&text) {
+        existing.replace(&text, format!("\n{entry}").as_str()).to_string()
+    } else {
+        text.replacen("</resources>", &format!("{entry}\n</resources>"), 1)
+    };
+    fs::write(path, text)?;
+    Ok(())
+}
+
+fn locale_keys(path: &Path, manifest: &Manifest) -> Result<(Vec<(String, usize)>, Vec<(String, usize)>)> {
+    let app_dir = ios_dir(path)?;
+    let res = android_res(path)?;
+    let mut ios = Vec::new();
+    let mut android = Vec::new();
+    for locale in &manifest.i18n.locales {
+        let localizable = app_dir.join(format!("{locale}.lproj/Localizable.strings"));
+        ios.push((locale.clone(), count_keys(&localizable, r#""([^"]+)"\s*="#)?));
+        let strings = res
+            .join(android_qualifier(locale, &manifest.i18n.default))
+            .join("strings.xml");
+        android.push((locale.clone(), count_keys(&strings, r#"<string name="([^"]+)""#)?));
+    }
+    Ok((ios, android))
+}
+
+fn count_keys(path: &Path, pattern: &str) -> Result<usize> {
+    if !path.exists() {
+        return Ok(0);
+    }
+    let text = fs::read_to_string(path)?;
+    let regex = Regex::new(pattern)?;
+    Ok(regex.captures_iter(&text).count())
+}
+
+fn parity_check(surface: &str, counts: &[(String, usize)], source: &Option<PathBuf>) -> Check {
+    let summary = counts
+        .iter()
+        .map(|(locale, count)| format!("{locale}={count}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let first = counts.first().map(|(_, count)| *count).unwrap_or(0);
+    let ok = counts.iter().all(|(_, count)| *count == first);
+    Check {
+        surface: surface.into(),
+        manifest: "iguais".into(),
+        project: summary,
+        ok,
+        source: source
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "(ausente)".into()),
+    }
 }
 
 fn version(path: &Path, next: &str, build: Option<u64>, dry_run: bool) -> Result<ExitCode> {
@@ -432,6 +628,15 @@ fn verify(path: &Path, json: bool) -> Result<ExitCode> {
             &detected.ota_native,
             &detected.ota,
         ));
+    }
+
+    if !manifest.i18n.locales.is_empty() {
+        if let Ok((ios, android)) = locale_keys(path, &manifest) {
+            let ios_source = ios_dir(path).ok().map(|dir| dir.join("Localizable.strings"));
+            let android_source = android_res(path).ok().map(|res| res.join("strings.xml"));
+            checks.push(parity_check("i18n chaves ios", &ios, &ios_source));
+            checks.push(parity_check("i18n chaves and", &android, &android_source));
+        }
     }
 
     let failures = checks.iter().filter(|check| !check.ok).count();

@@ -205,7 +205,7 @@ fn stamp(canvas: &mut RgbaImage, mark: &RgbaImage, fraction: f32) {
     image::imageops::overlay(canvas, &scaled, x, y);
 }
 
-fn ios_dir(path: &Path) -> Result<PathBuf> {
+pub(crate) fn ios_dir(path: &Path) -> Result<PathBuf> {
     let ios = path.join("ios");
     if !ios.exists() {
         bail!("{} não tem pasta ios/", path.display());
@@ -247,7 +247,7 @@ fn ios_info(path: &Path) -> Result<PathBuf> {
     Ok(info)
 }
 
-fn android_res(path: &Path) -> Result<PathBuf> {
+pub(crate) fn android_res(path: &Path) -> Result<PathBuf> {
     let res = path.join("android/app/src/main/res");
     if !res.exists() {
         bail!("{} não existe", res.display());
