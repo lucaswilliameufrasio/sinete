@@ -122,8 +122,8 @@ Próximo, em ordem de risco — detalhado em [`docs/roadmap.md`](docs/roadmap.md
 
 ## Release
 
-- `dist-workspace.toml`: `cargo-dist` 0.32.0, mesmos targets do `tailmux` (macOS/Linux arm64+x86_64 e
-  Windows x64), installers shell/powershell, `~/.local/bin`.
+- `dist-workspace.toml`: `cargo-dist` 0.32.0, alvos macOS/Linux arm64+x86_64 e Windows x64,
+  installers shell/powershell, `~/.local/bin`.
 - `.github/workflows/prepare-release.yml`: `workflow_dispatch` com `version`, valida semver, gera
   `CHANGELOG.md` com `git-cliff`, sobe versão no `Cargo.toml`, regenera o lock e abre PR.
 - `.github/workflows/release.yml`: gerado pelo `cargo-dist`, dispara na tag `v*`, monta artefatos e
