@@ -951,12 +951,11 @@ fn detect(path: &Path) -> Result<Detected> {
     if pubspec.exists() {
         let text = fs::read_to_string(&pubspec)?;
         detected.pubspec_name = capture(&text, r"(?m)^name:\s*(\S+)");
-        if let (Some(version), Some(build)) = (
-            capture(&text, r"(?m)^version:\s*(\d+\.\d+\.\d+)"),
-            capture(&text, r"(?m)^version:\s*\d+\.\d+\.\d+\+(\d+)"),
-        ) {
+        // Dart packages often omit the `+build`; a missing build is not a
+        // reason to ignore the package entirely.
+        if let Some(version) = capture(&text, r"(?m)^version:\s*(\d+\.\d+\.\d+)") {
             detected.pubspec_version = Some(version);
-            detected.pubspec_build = Some(build);
+            detected.pubspec_build = capture(&text, r"(?m)^version:\s*\d+\.\d+\.\d+\+(\d+)");
             detected.pubspec = Some(pubspec);
         }
     }
@@ -987,7 +986,8 @@ fn detect(path: &Path) -> Result<Detected> {
     }
 
     if detected.ios_project.is_none() && detected.gradle.is_none() {
-        bail!("{}", t("init.no_project").replace("{0}", &path.display().to_string()));
+        let key = if detected.pubspec.is_some() { "init.no_native" } else { "init.no_project" };
+        bail!("{}", t(key).replace("{0}", &path.display().to_string()));
     }
     Ok(detected)
 }

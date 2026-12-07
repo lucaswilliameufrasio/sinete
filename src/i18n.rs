@@ -50,7 +50,8 @@ const TABLE: &[Row] = &[
     ("init.no_version", "no version found in the iOS or Android project", "nenhuma versão encontrada no projeto iOS nem no Android"),
     ("init.no_bundle", "CFBundleIdentifier not found in the pbxproj", "CFBundleIdentifier não encontrado no pbxproj"),
     ("init.no_app_id", "applicationId not found in build.gradle", "applicationId não encontrado no build.gradle"),
-    ("init.no_project", "no iOS or Android project in {0}; sinete speaks NitroUI for now", "nenhum projeto iOS nem Android em {0} — sinete ainda fala NitroUI"),
+    ("init.no_project", "no iOS or Android project in {0}; sinete reads NitroUI and Flutter apps", "nenhum projeto iOS nem Android em {0} — sinete lê apps NitroUI e Flutter"),
+    ("init.no_native", "{0} is a Flutter package without ios/ or android/; there is no native identity to verify", "{0} é um pacote Flutter sem ios/ nem android/; não há identidade nativa para conferir"),
     ("init.conflict_version", "version: {0} — the manifest holds one; `verify` reports the difference.", "versão: {0} — o manifesto guarda uma só; `verify` acusa a diferença."),
     ("init.scaffold_name", "name: '{0}' looks like the scaffold name; edit `app.name` for the product name.", "nome: '{0}' parece o nome do scaffold; edite `app.name` para o nome do produto."),
     // verify
