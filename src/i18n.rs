@@ -77,6 +77,9 @@ const TABLE: &[Row] = &[
     ("parity.equal", "equal", "iguais"),
     ("identity.nothing", "nothing to change: ids already match the manifest.", "nada a mudar: os ids já batem com o manifesto."),
     ("identity.warn", "apply done. A bundle id change invalidates signing and provisioning: ship a new build.", "aplicado. Mudar o bundle id invalida assinatura e provisioning: publique um build novo."),
+    ("identity.drift_ios", "iOS bundle id differs between build configurations ({0}); normalize it by hand first", "bundle id do iOS difere entre configurações ({0}); normalize à mão antes"),
+    ("identity.drift_package", "no package directory for {0}; the project drifted, fix it by hand first", "não achei o diretório do pacote {0}; o projeto divergiu, corrija à mão antes"),
+    ("identity.restored", "failed after writing; the previous files were restored", "falhou depois de gravar; os arquivos anteriores foram restaurados"),
     // generators
     ("gen.color", "color must be #RRGGBB, got {0}", "cor deve ser #RRGGBB, recebi {0}"),
     ("gen.no_ios", "{0} has no ios/ folder", "{0} não tem pasta ios/"),

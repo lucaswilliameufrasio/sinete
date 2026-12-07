@@ -328,99 +328,185 @@ fn init(path: &Path, force: bool) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+enum PlanItem {
+    Write { path: PathBuf, content: String, label: String },
+    Move { from: PathBuf, to: PathBuf, old_ns: String, new_ns: String },
+}
+
 fn identity(path: &Path, apply: bool) -> Result<ExitCode> {
     let manifest = load_manifest(path)?;
     let detected = detect(path)?;
-    let mut planned = 0;
-    let prefix = if apply { t("write") } else { t("dry") };
 
+    // Drift: a project whose configurations already disagree is not safe to
+    // bulk-replace; the operator normalizes it first.
+    let mut ios_base: Option<String> = None;
     if let Some(pbx) = &detected.ios_project {
-        let current = detected.ios_bundle_id.clone().unwrap_or_default();
-        if current != manifest.ios.bundle_id {
-            println!(
-                "{prefix} {}  ios bundle id {current} → {}",
-                pbx.display(),
-                manifest.ios.bundle_id
-            );
-            if apply {
-                let text = fs::read_to_string(pbx)?;
-                let regex = Regex::new(r"PRODUCT_BUNDLE_IDENTIFIER = [^;]+;")?;
-                fs::write(pbx, regex.replace_all(&text, format!("PRODUCT_BUNDLE_IDENTIFIER = {};", manifest.ios.bundle_id)).to_string())?;
+        let ids = distinct_values(pbx, r"PRODUCT_BUNDLE_IDENTIFIER = ([^;]+);")?;
+        if let Some(base) = ids.iter().min_by_key(|id| id.len()) {
+            // A test target usually carries `<app id>.RunnerTests`; that is a
+            // derived id, not drift. Anything else is.
+            let derived = |id: &String| id == base || id.starts_with(&format!("{base}."));
+            if !ids.iter().all(derived) {
+                bail!("{}", t("identity.drift_ios").replace("{0}", &ids.join(", ")));
             }
-            planned += 1;
+            ios_base = Some(base.clone());
         }
     }
 
-    if let (Some(gradle), new_id, new_ns) = (
-        &detected.gradle,
-        manifest.android.application_id.clone(),
-        manifest.android.namespace.clone(),
-    ) {
+    let mut plan: Vec<PlanItem> = Vec::new();
+
+    if let (Some(pbx), Some(base)) = (&detected.ios_project, ios_base.as_ref()) {
+        if base != &manifest.ios.bundle_id {
+            let text = fs::read_to_string(pbx)?;
+            let regex = Regex::new(r"PRODUCT_BUNDLE_IDENTIFIER = ([^;]+);")?;
+            // Keep derived suffixes (`<id>.RunnerTests`) pointing at the new base.
+            let content = regex
+                .replace_all(&text, |captures: &regex::Captures| {
+                    let current = &captures[1];
+                    let suffix = current.strip_prefix(base).unwrap_or("");
+                    format!("PRODUCT_BUNDLE_IDENTIFIER = {}{suffix};", manifest.ios.bundle_id)
+                })
+                .to_string();
+            plan.push(PlanItem::Write {
+                path: pbx.clone(),
+                content,
+                label: format!("ios bundle id {base} → {}", manifest.ios.bundle_id),
+            });
+        }
+    }
+
+    if let Some(gradle) = &detected.gradle {
         let old_id = detected.android_app_id.clone().unwrap_or_default();
         let old_ns = detected.android_namespace.clone().unwrap_or_default();
-        let mut pairs = Vec::new();
-        if old_id != new_id {
-            pairs.push((r#"applicationId\s*=\s*"[^"]*""#.to_string(), format!(r#"applicationId = "{new_id}""#)));
+        let new_id = manifest.android.application_id.clone();
+        let new_ns = manifest.android.namespace.clone();
+
+        if old_id != new_id || old_ns != new_ns {
+            let mut text = fs::read_to_string(gradle)?;
+            for (pattern, value) in [
+                (r#"applicationId\s*=\s*"[^"]*""#, format!(r#"applicationId = "{new_id}""#)),
+                (r#"namespace\s*=\s*"[^"]*""#, format!(r#"namespace = "{new_ns}""#)),
+            ] {
+                text = Regex::new(pattern)?.replace_all(&text, value.as_str()).to_string();
+            }
+            plan.push(PlanItem::Write {
+                path: gradle.clone(),
+                content: text,
+                label: format!("android {old_id} ({old_ns}) → {new_id} ({new_ns})"),
+            });
         }
+
         if old_ns != new_ns {
-            pairs.push((r#"namespace\s*=\s*"[^"]*""#.to_string(), format!(r#"namespace = "{new_ns}""#)));
-        }
-        if !pairs.is_empty() {
-            println!(
-                "{prefix} {}  android {old_id} ({old_ns}) → {new_id} ({new_ns})",
-                gradle.display()
-            );
-            if apply {
-                let mut text = fs::read_to_string(gradle)?;
-                for (pattern, value) in &pairs {
-                    text = Regex::new(pattern)?.replace_all(&text, value.as_str()).to_string();
-                }
-                fs::write(gradle, text)?;
+            let root = package_root(path);
+            let from = root.join(old_ns.replace('.', "/"));
+            let to = root.join(new_ns.replace('.', "/"));
+            if !from.exists() {
+                bail!("{}", t("identity.drift_package").replace("{0}", &old_ns));
             }
-            planned += 1;
-        }
-
-        // Kotlin/Java package directory and declarations follow the namespace.
-        let old_dir = path.join("android/app/src/main/java").join(old_ns.replace('.', "/"));
-        let new_dir = path.join("android/app/src/main/java").join(new_ns.replace('.', "/"));
-        if old_ns != new_ns && old_dir.exists() && old_dir != new_dir {
-            println!(
-                "{prefix} {} → {}",
-                old_dir.display(),
-                new_dir.display()
-            );
-            if apply {
-                if new_dir.exists() {
-                    bail!("{} já existe; resolva o conflito de pacote à mão", new_dir.display());
-                }
-                if let Some(parent) = new_dir.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                fs::rename(&old_dir, &new_dir)?;
-                rewrite_package(&new_dir, &old_ns, &new_ns)?;
+            if to.exists() {
+                bail!("{} já existe; resolva o conflito de pacote à mão", to.display());
             }
-            planned += 1;
-        }
+            plan.push(PlanItem::Move { from, to, old_ns: old_ns.clone(), new_ns: new_ns.clone() });
 
-        let manifest_path = path.join("android/app/src/main/AndroidManifest.xml");
-        if old_ns != new_ns && manifest_path.exists() {
-            let xml = fs::read_to_string(&manifest_path)?;
-            if xml.contains(&format!("android:name=\"{old_ns}")) {
-                println!("{prefix} {}  android:name", manifest_path.display());
-                if apply {
-                    fs::write(&manifest_path, xml.replace(&old_ns, &new_ns))?;
+            let manifest_path = path.join("android/app/src/main/AndroidManifest.xml");
+            if manifest_path.exists() {
+                let xml = fs::read_to_string(&manifest_path)?;
+                if xml.contains(&format!("android:name=\"{old_ns}")) {
+                    plan.push(PlanItem::Write {
+                        path: manifest_path,
+                        content: xml.replace(&old_ns, &new_ns),
+                        label: "android:name".into(),
+                    });
                 }
-                planned += 1;
             }
         }
     }
 
-    if planned == 0 {
+    if plan.is_empty() {
         println!("{}", t("identity.nothing"));
-    } else if apply {
-        println!("{}", t("identity.warn"));
+        return Ok(ExitCode::SUCCESS);
     }
+
+    if !apply {
+        for item in &plan {
+            match item {
+                PlanItem::Write { path, label, .. } => println!("{} {}  {label}", t("dry"), path.display()),
+                PlanItem::Move { from, to, .. } => println!("{} {} → {}", t("dry"), from.display(), to.display()),
+            }
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let mut snapshots: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+    let mut moves: Vec<(PathBuf, PathBuf, String, String)> = Vec::new();
+
+    let outcome = (|| -> Result<()> {
+        for item in &plan {
+            match item {
+                PlanItem::Write { path, content, label } => {
+                    snapshots.push((path.clone(), fs::read(path).ok()));
+                    fs::write(path, content)?;
+                    println!("{} {}  {label}", t("write"), path.display());
+                }
+                PlanItem::Move { from, to, old_ns, new_ns } => {
+                    if let Some(parent) = to.parent() {
+                        fs::create_dir_all(parent)?;
+                    }
+                    fs::rename(from, to)?;
+                    moves.push((from.clone(), to.clone(), old_ns.clone(), new_ns.clone()));
+                    rewrite_package(to, old_ns, new_ns)?;
+                    println!("{} {} → {}", t("write"), from.display(), to.display());
+                }
+            }
+        }
+        Ok(())
+    })();
+
+    if let Err(error) = outcome {
+        for (from, to, old_ns, new_ns) in moves.iter().rev() {
+            if fs::rename(to, from).is_ok() {
+                let _ = rewrite_package(from, new_ns, old_ns);
+            }
+        }
+        for (path, original) in snapshots.iter().rev() {
+            match original {
+                Some(bytes) => {
+                    let _ = fs::write(path, bytes);
+                }
+                None => {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+        eprintln!("{}", t("identity.restored"));
+        return Err(error);
+    }
+
+    println!("{}", t("identity.warn"));
     Ok(ExitCode::SUCCESS)
+}
+
+/// Flutter puts the Kotlin sources under `kotlin/`; NitroUI uses `java/`.
+fn package_root(path: &Path) -> PathBuf {
+    let base = path.join("android/app/src/main");
+    let kotlin = base.join("kotlin");
+    if kotlin.exists() {
+        return kotlin;
+    }
+    base.join("java")
+}
+
+fn distinct_values(file: &Path, pattern: &str) -> Result<Vec<String>> {
+    let text = fs::read_to_string(file)?;
+    let regex = Regex::new(pattern)?;
+    let mut values: Vec<String> = regex
+        .captures_iter(&text)
+        .filter_map(|captures| captures.get(1))
+        .map(|value| value.as_str().to_string())
+        .collect();
+    values.sort();
+    values.dedup();
+    Ok(values)
 }
 
 fn rewrite_package(directory: &Path, old: &str, new: &str) -> Result<()> {

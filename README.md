@@ -27,7 +27,7 @@ sinete verify . --json # saída para CI
 sinete version 1.2.0   # escreve iOS, Android, OTA e o manifesto de uma vez
 sinete i18n .          # catálogos por locale (en padrão, pt-BR) + nome localizado
 sinete identity .      # plano de bundle id/application id (dry-run)
-sinete identity . --apply   # aplica, move o pacote Kotlin e avisa sobre assinatura
+sinete identity . --apply   # aplica, move o pacote (java/ ou kotlin/) e avisa sobre assinatura
 sinete icons .         # AppIcon (iOS) + mipmap/adaptive (Android) a partir do mark
 sinete splash .        # launch screen iOS + tema de splash Android 12
 ```
@@ -111,7 +111,8 @@ Gradle que o Flutter gera (`flutter.versionName`).
 launch/tema. Nenhum comando renomeia bundle id ainda.
 
 Feito: manifesto + verify (13 superfícies: iOS, Android, OTA e paridade de i18n), ícones, splash,
-`version`, `i18n` e `identity` (dry-run + apply), com as duas plataformas buildando.
+`version`, `i18n` e `identity` (dry-run por padrão, `--apply` com snapshot e rollback, recusa em
+drift), com as duas plataformas buildando. Release do binário via `cargo-dist` + `prepare-release`.
 
 Próximo, em ordem de risco — detalhado em [`docs/roadmap.md`](docs/roadmap.md):
 
