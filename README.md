@@ -1,7 +1,7 @@
 # sinete
 
 Carimba e confere a identidade do app — nome, bundle id, application id, versão e build — em todas
-as superfícies de um projeto nativo. Um manifesto (`app.toml`), um `verify` que compara tudo e sai
+as superfícies de um projeto nativo. Um manifesto (`sinete-app.toml`), um `verify` que compara tudo e sai
 com código ≠ 0 quando diverge.
 
 O nome: sinete é o anel que carimba o selo. A ideia é a mesma — a identidade é uma só e precisa
@@ -21,9 +21,19 @@ No `nitro-toys` o primeiro `verify` já achou uma: o iOS dizia `1.0.0` e o Andro
 ## Uso
 
 ```sh
-sinete init .          # lê os projetos nativos e escreve app.toml
+sinete init .          # lê os projetos nativos e escreve sinete-app.toml
 sinete verify .        # compara; exit 1 se alguma superfície divergir
 sinete verify . --json # saída para CI
+sinete icons .         # AppIcon (iOS) + mipmap/adaptive (Android) a partir do mark
+sinete splash .        # launch screen iOS + tema de splash Android 12
+```
+
+Os geradores leem `[assets]` do manifesto:
+
+```toml
+[assets]
+mark = "caminho/para/mark.png"   # PNG com transparência
+background = "#F7F1E4"
 ```
 
 ```
@@ -56,14 +66,15 @@ de conflitos mostra onde as plataformas já discordam.
 
 ## Estado
 
-Hoje `sinete` é **read-only**: `init` escreve só o `app.toml`, e `verify` nunca toca nos projetos.
-Nada de `rename` mágico antes de existir diff, dry-run e verificação.
+`init`/`verify` são read-only; `icons` e `splash` escrevem **só** assets gerados e as chaves de
+launch/tema. Nenhum comando renomeia bundle id ainda.
 
-Próximo, em ordem de risco:
+Feito: manifesto + verify, ícones e splash (iOS e Android), com as duas plataformas buildando.
 
-1. `sinete icons` e `sinete splash` — geram AppIcon/mipmap e a launch screen (iOS colorset+imageset,
-   Android 12 tema+drawable) a partir de um mark só.
-2. `sinete version 1.2.3 --build 42` — escreve nas duas plataformas e no `APP_VERSION` do OTA.
+Próximo, em ordem de risco — detalhado em [`docs/roadmap.md`](docs/roadmap.md):
+
+1. `sinete version 1.2.3 --build 42` — uma fonte para binário, OTA e `release.toml` do `mobile-release`.
+2. `sinete i18n` — catálogos `en` (padrão) e `pt-BR`, com paridade de chaves.
 3. `sinete identity --dry-run` → `--apply` — nome e bundle id, com diff e recusa em drift.
 4. Adapter Flutter (`pubspec.yaml` + `ios/Runner` + `android/app`).
 
