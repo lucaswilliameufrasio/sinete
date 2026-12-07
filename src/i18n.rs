@@ -74,6 +74,8 @@ const TABLE: &[Row] = &[
     // i18n
     ("i18n.hint", "translate the name in [i18n.names]; until then every locale uses \"{0}\".", "traduza o nome em [i18n.names] do sinete-app.toml; sem isso todos os locales usam \"{0}\"."),
     ("parity.equal", "equal", "iguais"),
+    ("identity.nothing", "nothing to change: ids already match the manifest.", "nada a mudar: os ids já batem com o manifesto."),
+    ("identity.warn", "apply done. A bundle id change invalidates signing and provisioning: ship a new build.", "aplicado. Mudar o bundle id invalida assinatura e provisioning: publique um build novo."),
     // generators
     ("gen.color", "color must be #RRGGBB, got {0}", "cor deve ser #RRGGBB, recebi {0}"),
     ("gen.no_ios", "{0} has no ios/ folder", "{0} não tem pasta ios/"),

@@ -196,6 +196,14 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Align bundle id / application id with the manifest (dry-run by default)
+    Identity {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Write the changes; without it only the plan is printed
+        #[arg(long)]
+        apply: bool,
+    },
     /// Scaffold per-locale name catalogs on iOS and Android
     I18n {
         #[arg(default_value = ".")]
@@ -235,6 +243,7 @@ fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Version { version: next, build, path, dry_run } => version(&path, &next, build, dry_run),
+        Command::Identity { path, apply } => identity(&path, apply),
         Command::I18n { path } => {
             i18n(&path)?;
             Ok(ExitCode::SUCCESS)
@@ -306,6 +315,121 @@ fn init(path: &Path, force: bool) -> Result<ExitCode> {
     println!();
     report_conflicts(&detected);
     Ok(ExitCode::SUCCESS)
+}
+
+fn identity(path: &Path, apply: bool) -> Result<ExitCode> {
+    let manifest = load_manifest(path)?;
+    let detected = detect(path)?;
+    let mut planned = 0;
+    let prefix = if apply { t("write") } else { t("dry") };
+
+    if let Some(pbx) = &detected.ios_project {
+        let current = detected.ios_bundle_id.clone().unwrap_or_default();
+        if current != manifest.ios.bundle_id {
+            println!(
+                "{prefix} {}  ios bundle id {current} → {}",
+                pbx.display(),
+                manifest.ios.bundle_id
+            );
+            if apply {
+                let text = fs::read_to_string(pbx)?;
+                let regex = Regex::new(r"PRODUCT_BUNDLE_IDENTIFIER = [^;]+;")?;
+                fs::write(pbx, regex.replace_all(&text, format!("PRODUCT_BUNDLE_IDENTIFIER = {};", manifest.ios.bundle_id)).to_string())?;
+            }
+            planned += 1;
+        }
+    }
+
+    if let (Some(gradle), new_id, new_ns) = (
+        &detected.gradle,
+        manifest.android.application_id.clone(),
+        manifest.android.namespace.clone(),
+    ) {
+        let old_id = detected.android_app_id.clone().unwrap_or_default();
+        let old_ns = detected.android_namespace.clone().unwrap_or_default();
+        let mut pairs = Vec::new();
+        if old_id != new_id {
+            pairs.push((r#"applicationId\s*=\s*"[^"]*""#.to_string(), format!(r#"applicationId = "{new_id}""#)));
+        }
+        if old_ns != new_ns {
+            pairs.push((r#"namespace\s*=\s*"[^"]*""#.to_string(), format!(r#"namespace = "{new_ns}""#)));
+        }
+        if !pairs.is_empty() {
+            println!(
+                "{prefix} {}  android {old_id} ({old_ns}) → {new_id} ({new_ns})",
+                gradle.display()
+            );
+            if apply {
+                let mut text = fs::read_to_string(gradle)?;
+                for (pattern, value) in &pairs {
+                    text = Regex::new(pattern)?.replace_all(&text, value.as_str()).to_string();
+                }
+                fs::write(gradle, text)?;
+            }
+            planned += 1;
+        }
+
+        // Kotlin/Java package directory and declarations follow the namespace.
+        let old_dir = path.join("android/app/src/main/java").join(old_ns.replace('.', "/"));
+        let new_dir = path.join("android/app/src/main/java").join(new_ns.replace('.', "/"));
+        if old_ns != new_ns && old_dir.exists() && old_dir != new_dir {
+            println!(
+                "{prefix} {} → {}",
+                old_dir.display(),
+                new_dir.display()
+            );
+            if apply {
+                if new_dir.exists() {
+                    bail!("{} já existe; resolva o conflito de pacote à mão", new_dir.display());
+                }
+                if let Some(parent) = new_dir.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::rename(&old_dir, &new_dir)?;
+                rewrite_package(&new_dir, &old_ns, &new_ns)?;
+            }
+            planned += 1;
+        }
+
+        let manifest_path = path.join("android/app/src/main/AndroidManifest.xml");
+        if old_ns != new_ns && manifest_path.exists() {
+            let xml = fs::read_to_string(&manifest_path)?;
+            if xml.contains(&format!("android:name=\"{old_ns}")) {
+                println!("{prefix} {}  android:name", manifest_path.display());
+                if apply {
+                    fs::write(&manifest_path, xml.replace(&old_ns, &new_ns))?;
+                }
+                planned += 1;
+            }
+        }
+    }
+
+    if planned == 0 {
+        println!("{}", t("identity.nothing"));
+    } else if apply {
+        println!("{}", t("identity.warn"));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn rewrite_package(directory: &Path, old: &str, new: &str) -> Result<()> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            rewrite_package(&path, old, new)?;
+            continue;
+        }
+        let extension = path.extension().and_then(|value| value.to_str());
+        if extension != Some("kt") && extension != Some("java") && extension != Some("xml") {
+            continue;
+        }
+        let text = fs::read_to_string(&path)?;
+        if text.contains(old) {
+            fs::write(&path, text.replace(old, new))?;
+        }
+    }
+    Ok(())
 }
 
 fn i18n(path: &Path) -> Result<ExitCode> {
