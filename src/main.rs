@@ -533,12 +533,19 @@ fn identity(path: &Path, apply: bool) -> Result<ExitCode> {
         let mut next = text.clone();
         if detected.release_ios_id.as_deref() != Some(manifest.ios.bundle_id.as_str()) {
             next = Regex::new(r#"bundle_id = "[^"]*""#)?
-                .replace_all(&next, format!(r#"bundle_id = "{}""#, manifest.ios.bundle_id))
+                .replace_all(
+                    &next,
+                    format!(r#"bundle_id = "{}""#, manifest.ios.bundle_id),
+                )
                 .to_string();
         }
-        if detected.release_android_id.as_deref() != Some(manifest.android.application_id.as_str()) {
+        if detected.release_android_id.as_deref() != Some(manifest.android.application_id.as_str())
+        {
             next = Regex::new(r#"package_name = "[^"]*""#)?
-                .replace_all(&next, format!(r#"package_name = "{}""#, manifest.android.application_id))
+                .replace_all(
+                    &next,
+                    format!(r#"package_name = "{}""#, manifest.android.application_id),
+                )
                 .to_string();
         }
         if next != text {
@@ -1304,15 +1311,14 @@ fn detect(path: &Path) -> Result<Detected> {
     }
 
     let release_path = path.join("release.toml");
-    if release_path.exists() {
-        if let Ok(text) = fs::read_to_string(&release_path) {
-            if let Ok(release) = toml::from_str::<ReleaseToml>(&text) {
-                detected.release_name = release.app.name;
-                detected.release_android_id = release.android.package_name;
-                detected.release_ios_id = release.ios.bundle_id;
-                detected.release = Some(release_path);
-            }
-        }
+    if release_path.exists()
+        && let Ok(text) = fs::read_to_string(&release_path)
+        && let Ok(release) = toml::from_str::<ReleaseToml>(&text)
+    {
+        detected.release_name = release.app.name;
+        detected.release_android_id = release.android.package_name;
+        detected.release_ios_id = release.ios.bundle_id;
+        detected.release = Some(release_path);
     }
 
     let ota = path.join("src/ota.ts");
