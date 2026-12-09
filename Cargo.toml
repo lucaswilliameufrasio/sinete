@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Stamps app identity (name, bundle id, version, splash) across native projects and verifies they agree"
 license = "MIT"
+repository = "https://github.com/lucaswilliameufrasio/sinete"
 
 [dependencies]
 anyhow = "1"
